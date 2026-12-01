@@ -45,7 +45,7 @@ def _own_classes():
     return {
         name: value
         for name, value in vars(native).items()
-        if isinstance(value, type) and value.__module__ in ("_native", "builtins")
+        if isinstance(value, type) and value.__module__ in ("aerospike_native._native", "builtins")
     }
 
 

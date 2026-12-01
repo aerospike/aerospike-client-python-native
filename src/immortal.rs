@@ -41,7 +41,7 @@ const CHECKED_MINORS: std::ops::RangeInclusive<u8> = 14..=15;
 /// on other threads, and its header is not ours to write. A genuine builtin
 /// class is static, so the heap-type check keeps those out.
 #[cfg(Py_GIL_DISABLED)]
-const OWN_CLASS_MODULES: [&str; 2] = ["_native", "builtins"];
+const OWN_CLASS_MODULES: [&str; 2] = ["aerospike_native._native", "builtins"];
 
 /// The interpreter's marker for a local reference count that is never changed.
 #[cfg(Py_GIL_DISABLED)]
