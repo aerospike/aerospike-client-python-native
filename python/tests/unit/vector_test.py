@@ -14,6 +14,7 @@
 # the License.
 
 import array
+import base64
 import ctypes
 import struct
 import sys
@@ -308,6 +309,23 @@ class TestVectorExpressions:
     def test_distance_builds_for_each_metric(self, metric):
         exp = FilterExpression.vector_distance(metric, Vector([1.0]), FilterExpression.vector_bin("embedding"))
         assert isinstance(exp, FilterExpression)
+
+    @pytest.mark.parametrize(
+        "metric, code",
+        [
+            (VectorDistanceMetric.EUCLIDEAN_SQUARED, 0),
+            (VectorDistanceMetric.DOT_PRODUCT, 1),
+            (VectorDistanceMetric.COSINE_SIMILARITY, 2),
+        ],
+    )
+    def test_distance_encodes_one_op_with_the_metric_as_its_first_argument(self, metric, code):
+        exp = FilterExpression.vector_distance(metric, Vector([1.0]), FilterExpression.vector_bin("embedding"))
+        encoded = base64.b64decode(exp.base64())
+        # A four-element array: op 52, the metric, then the bin and the query vector.
+        assert encoded[:3] == bytes([0x94, 52, code])
+        bin_expression = bytes([0x93, 81, 10, 0xA9]) + b"embedding"
+        query_vector = bytes([0xAB, 4]) + Vector([1.0]).to_wire_bytes()
+        assert encoded[3:] == bin_expression + query_vector
 
     @pytest.mark.parametrize(
         "metric, order",
