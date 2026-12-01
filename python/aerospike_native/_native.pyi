@@ -6050,7 +6050,6 @@ class ResultCode:
     INVALID_NODE_ERROR: ResultCode
     PARSE_ERROR: ResultCode
     CLIENT_ERROR: ResultCode
-    INVALID_ARGUMENT: ResultCode
     @property
     def name(self) -> builtins.str:
         r"""
