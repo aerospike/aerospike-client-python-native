@@ -14,6 +14,7 @@
 # the License.
 
 import array
+import base64
 import ctypes
 import struct
 import sys
@@ -116,7 +117,10 @@ class TestVectorConstruction:
             Vector([1.0, value], VectorElementType.FLOAT16)
 
     def test_oversized_vector_is_rejected(self):
-        with pytest.raises(ValueError, match="exceeds max"):
+        with pytest.raises(
+            ValueError,
+            match="Vector dimensions 32769 exceed the maximum of 32768 for element type float64",
+        ):
             Vector([0.0] * 32769, VectorElementType.FLOAT64)
 
     def test_int32_overflow_and_non_numbers_are_rejected(self):
@@ -275,11 +279,14 @@ class TestVectorWireBytes:
     @pytest.mark.parametrize(
         "data, reason",
         [
-            (wire_bytes(0x03, "f", [1.0]) + b"\x00", "invalid vector length: 11"),
-            (wire_bytes(0x03, "f", [1.0])[:-1], "invalid vector length: 9"),
-            (wire_bytes(0x03, "f", [1.0], version=2), "unsupported vector format version 2"),
-            (wire_bytes(0x03, "f", []), "at least 1 dimension"),
-            (wire_bytes(0x09, "f", [1.0]), "unknown vector element type code: 9"),
+            (wire_bytes(0x03, "f", [1.0]) + b"\x00", "Invalid vector length: 11, expected 10"),
+            (wire_bytes(0x03, "f", [1.0])[:-1], "Invalid vector length: 9, expected 10"),
+            (
+                wire_bytes(0x03, "f", [1.0], version=2),
+                r"Unsupported vector format version 2 \(expected 1\)",
+            ),
+            (wire_bytes(0x03, "f", []), "Vector must have at least 1 dimension: 0"),
+            (wire_bytes(0x09, "f", [1.0]), "Unknown vector element type code: 9"),
         ],
         ids=["trailing", "truncated", "unknown-version", "zero-dimensions", "unknown-type"],
     )
@@ -302,6 +309,23 @@ class TestVectorExpressions:
     def test_distance_builds_for_each_metric(self, metric):
         exp = FilterExpression.vector_distance(metric, Vector([1.0]), FilterExpression.vector_bin("embedding"))
         assert isinstance(exp, FilterExpression)
+
+    @pytest.mark.parametrize(
+        "metric, code",
+        [
+            (VectorDistanceMetric.EUCLIDEAN_SQUARED, 0),
+            (VectorDistanceMetric.DOT_PRODUCT, 1),
+            (VectorDistanceMetric.COSINE_SIMILARITY, 2),
+        ],
+    )
+    def test_distance_encodes_one_op_with_the_metric_as_its_first_argument(self, metric, code):
+        exp = FilterExpression.vector_distance(metric, Vector([1.0]), FilterExpression.vector_bin("embedding"))
+        encoded = base64.b64decode(exp.base64())
+        # A four-element array: op 52, the metric, then the bin and the query vector.
+        assert encoded[:3] == bytes([0x94, 52, code])
+        bin_expression = bytes([0x93, 81, 10, 0xA9]) + b"embedding"
+        query_vector = bytes([0xAB, 4]) + Vector([1.0]).to_wire_bytes()
+        assert encoded[3:] == bin_expression + query_vector
 
     @pytest.mark.parametrize(
         "metric, order",

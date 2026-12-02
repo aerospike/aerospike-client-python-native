@@ -554,8 +554,8 @@ use crate::string_ops::{StringNumericType, StringOperation};
     }
 
     /// Python wrapper for Operation enum.
-    #[gen_stub_pyclass(module = "_native")]
-    #[pyclass(from_py_object, subclass)]
+    #[gen_stub_pyclass]
+    #[pyclass(from_py_object, subclass, module = "aerospike_native._native")]
     #[cfg_attr(not(Py_GIL_DISABLED), pyo3(freelist = 1000))]
     #[derive(Clone, Debug)]
     pub struct Operation {
@@ -694,8 +694,8 @@ use crate::string_ops::{StringNumericType, StringOperation};
     ////////////////////////////////////////////////////////////////////////////////////////////
 
     /// List bin operations. Create list operations used by the client's `operate()` method.
-    #[gen_stub_pyclass(module = "_native")]
-    #[pyclass(from_py_object, subclass)]
+    #[gen_stub_pyclass]
+    #[pyclass(from_py_object, subclass, module = "aerospike_native._native")]
     #[cfg_attr(not(Py_GIL_DISABLED), pyo3(freelist = 1000))]
     #[derive(Clone, Debug)]
     pub struct ListOperation {
@@ -1128,8 +1128,8 @@ use crate::string_ops::{StringNumericType, StringOperation};
     ////////////////////////////////////////////////////////////////////////////////////////////
 
     /// Map bin operations. Create map operations used by the client's `operate()` method.
-    #[gen_stub_pyclass(module = "_native")]
-    #[pyclass(from_py_object, subclass)]
+    #[gen_stub_pyclass]
+    #[pyclass(from_py_object, subclass, module = "aerospike_native._native")]
     #[cfg_attr(not(Py_GIL_DISABLED), pyo3(freelist = 1000))]
     #[derive(Clone, Debug)]
     pub struct MapOperation {
@@ -1478,8 +1478,8 @@ use crate::string_ops::{StringNumericType, StringOperation};
     ////////////////////////////////////////////////////////////////////////////////////////////
 
     /// Bit operations. Create bit operations used by the client's `operate()` method.
-    #[gen_stub_pyclass(module = "_native")]
-    #[pyclass(from_py_object, subclass)]
+    #[gen_stub_pyclass]
+    #[pyclass(from_py_object, subclass, module = "aerospike_native._native")]
     #[cfg_attr(not(Py_GIL_DISABLED), pyo3(freelist = 1000))]
     #[derive(Clone, Debug)]
     pub struct BitOperation {
@@ -1683,8 +1683,8 @@ use crate::string_ops::{StringNumericType, StringOperation};
     ////////////////////////////////////////////////////////////////////////////////////////////
 
     /// HLL (HyperLogLog) operations. Create HLL operations used by the client's `operate()` method.
-    #[gen_stub_pyclass(module = "_native")]
-    #[pyclass(from_py_object, subclass)]
+    #[gen_stub_pyclass]
+    #[pyclass(from_py_object, subclass, module = "aerospike_native._native")]
     #[cfg_attr(not(Py_GIL_DISABLED), pyo3(freelist = 1000))]
     #[derive(Clone, Debug)]
     pub struct HllOperation {
@@ -1864,8 +1864,8 @@ use crate::string_ops::{StringNumericType, StringOperation};
     /// Expression operations. Create expression operations used by the client's `operate()` method.
     /// Expression operations allow evaluating expressions on the server and optionally storing
     /// the result in a bin.
-    #[gen_stub_pyclass(module = "_native")]
-    #[pyclass(from_py_object, subclass)]
+    #[gen_stub_pyclass]
+    #[pyclass(from_py_object, subclass, module = "aerospike_native._native")]
     #[cfg_attr(not(Py_GIL_DISABLED), pyo3(freelist = 1000))]
     #[derive(Clone, Debug)]
     pub struct ExpOperation {
@@ -1954,8 +1954,8 @@ use crate::string_ops::{StringNumericType, StringOperation};
     /// CDT path expression operations for reading and writing nested CDT data.
     ///
     /// Requires Aerospike Server version >= 8.1.1.
-    #[gen_stub_pyclass(module = "_native")]
-    #[pyclass(from_py_object, subclass, module = "_native")]
+    #[gen_stub_pyclass]
+    #[pyclass(from_py_object, subclass, module = "aerospike_native._native")]
     #[cfg_attr(not(Py_GIL_DISABLED), pyo3(freelist = 1000))]
     #[derive(Clone, Debug)]
     pub struct CdtOperation {
@@ -2375,14 +2375,19 @@ impl BatchOpLists {
     }
 
     /// Core operations per record, with whether they include a write. Records
-    /// that shared a list get clones of one conversion.
+    /// that shared a list share one conversion, so core sends the list once
+    /// and tells the repeats apart by pointer.
     pub(crate) fn into_core(
         self,
-    ) -> PyResult<impl Iterator<Item = (Vec<aerospike_core::operations::Operation>, bool)>> {
+    ) -> PyResult<impl Iterator<Item = (std::sync::Arc<[aerospike_core::operations::Operation]>, bool)>>
+    {
         let converted = self
             .lists
             .iter()
-            .map(|ops| convert_ops_with_ctx_to_core(ops, true))
+            .map(|ops| {
+                convert_ops_with_ctx_to_core(ops, true)
+                    .map(|(ops, has_write)| (std::sync::Arc::from(ops), has_write))
+            })
             .collect::<PyResult<Vec<_>>>()?;
         Ok(self.index.into_iter().map(move |i| converted[i].clone()))
     }

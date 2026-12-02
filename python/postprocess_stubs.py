@@ -285,7 +285,7 @@ def fix_imports(content: str, pyi_file_path: str = "") -> str:
     )
     # Fix any existing circular imports
     content = re.sub(
-        r'^from aerospike_native import (Key|Record|Blob|GeoJSON|HLL|List|Map|Client)\b',
+        r'^from aerospike_native import (Key|Record|Blob|GeoJSON|HLL|Client)\b',
         r'from ._native import \1',
         content,
         flags=re.MULTILINE
@@ -417,6 +417,30 @@ def fix_circular_classattr_refs(content: str) -> str:
     )
     if n:
         print(f"  ✓ Fixed {n} circular classattr self-reference(s) (pyo3_stub_gen limitation)")
+    return fixed
+
+
+def fix_forward_default_refs(content: str) -> str:
+    """Replace a default that names a class defined further down with ``...``.
+
+    pyo3_stub_gen renders an enum default as ``Enum.MEMBER`` and emits the
+    enums last, so the signature names a class the stub has not defined yet
+    and linters report an undefined name. The annotation still carries the
+    type; a stub's default value is never evaluated.
+    """
+    defined_at = {m.group(1): m.start() for m in re.finditer(r'^class (\w+)[\s(:]', content, re.MULTILINE)}
+    count = 0
+
+    def replace(match: re.Match) -> str:
+        nonlocal count
+        if defined_at.get(match.group(2), -1) < match.start():
+            return match.group(0)
+        count += 1
+        return f'{match.group(1)}...'
+
+    fixed = re.sub(r'(: (\w+) = )\2\.[A-Z][A-Z0-9_]*(?=[,)])', replace, content)
+    if count:
+        print(f"  ✓ Replaced {count} default(s) naming a class defined later")
     return fixed
 
 
@@ -734,6 +758,27 @@ def ensure_exceptions_submodule(package_dir: str):
     print(f"  ✓ Regenerated exceptions submodule runtime __init__.py: {init_py_path}")
 
 
+def check_no_bare_native_refs(content: str) -> None:
+    """Fail when the stub still names a type as ``_native.X``.
+
+    No top-level ``_native`` module exists, so type checkers and editors
+    resolve such a reference to nothing, silently. pyo3_stub_gen leaves the
+    prefix on any class whose name it takes for a typing construct (``List``,
+    ``Set``, ``Tuple``, ``Dict`` and others), so name a new class something
+    else, or strip the prefix in ``fix_imports``.
+    """
+    leftovers = [
+        f"  line {number}: {line.strip()[:120]}"
+        for number, line in enumerate(content.split('\n'), start=1)
+        if re.search(r'(?<![\w.])_native\.', line)
+    ]
+    if leftovers:
+        sys.exit(
+            "Stub still refers to the nonexistent top-level module `_native`:\n"
+            + '\n'.join(leftovers[:10])
+        )
+
+
 def postprocess_stubs(pyi_file_path: str):
     """Post-process the generated .pyi file to fix all stub issues."""
     print(f"Post-processing stubs: {pyi_file_path}")
@@ -756,9 +801,11 @@ def postprocess_stubs(pyi_file_path: str):
         content = fix_list_policy_write_flags_type(content)
         content = fix_map_write_flags_int_enum(content)
         content = fix_circular_classattr_refs(content)
+        content = fix_forward_default_refs(content)
         content = fix_richcmp_stubs(content)
         content = add_dunder_all(content)
         content = add_host_like_protocol(content)
+        check_no_bare_native_refs(content)
 
         # When processing native module, ensure package structure exists
         # Always create/regenerate main package __init__.pyi

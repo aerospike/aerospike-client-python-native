@@ -40,7 +40,7 @@ from aerospike_native import (
 )
 from aerospike_native.exceptions import InvalidRequest, ServerError
 from aerospike_native.exceptions import ValueError as AerospikeValueError
-from fixtures import TestFixtureCleanDB
+from fixtures import TestFixtureCleanDB, trace_await
 
 NAMESPACE = "test"
 SET = "test"
@@ -221,6 +221,19 @@ class TestTopK(TestFixtureCleanDB):
         records = await collect(client, stmt)
         assert [r.bins["score"] for r in records] == [90, 90, 70]
 
+    async def test_first_record_is_buffered_when_the_query_returns(self, client, products):
+        stmt = Statement(NAMESPACE, SET, ["id", "score"])
+        stmt.set_order_by("score", BinDataType.INTEGER, Order.DESC)
+        stmt.top_k = 3
+        records = await client.query(stmt, PartitionFilter.all(), policy=QueryPolicy())
+        trace = []
+        first = await trace_await(records.__anext__(), trace)
+        # Resolved without suspending: the event loop is not woken a second
+        # time for the first record.
+        assert trace == [()]
+        rest = [record async for record in records]
+        assert [r.bins["score"] for r in [first, *rest]] == [90, 90, 70]
+
     async def test_second_key_breaks_ties(self, client, products):
         stmt = Statement(NAMESPACE, SET, ["id", "price", "score"])
         stmt.set_order_by("score", BinDataType.INTEGER, Order.DESC)
@@ -304,12 +317,20 @@ class TestVectorUnsupportedCluster(TestFixtureCleanDB):
     async def test_vector_expression_is_refused(self, client, key):
         await client.put(key, {"n": 1})
         query = distance(VectorDistanceMetric.DOT_PRODUCT, Vector([1.0]))
-        with pytest.raises(AerospikeValueError, match="not supported"):
+        with pytest.raises(
+            AerospikeValueError,
+            match="Vector is not supported by all nodes in the cluster",
+        ) as exc_info:
             await client.operate(key, [ExpOperation.read("d", query, ExpReadFlags.DEFAULT)])
+        assert exc_info.value.result_code == ResultCode.PARAMETER_ERROR
 
     async def test_top_k_query_is_refused(self, client):
         stmt = Statement(NAMESPACE, SET, ["n"])
         stmt.set_order_by("n", BinDataType.INTEGER, Order.DESC)
         stmt.top_k = 5
-        with pytest.raises(AerospikeValueError, match="Top-K is not supported"):
+        with pytest.raises(
+            AerospikeValueError,
+            match="order_by/top_k is not supported by all nodes in the cluster",
+        ) as exc_info:
             await collect(client, stmt)
+        assert exc_info.value.result_code == ResultCode.PARAMETER_ERROR

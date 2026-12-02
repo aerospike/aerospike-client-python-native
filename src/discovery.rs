@@ -81,8 +81,8 @@ fn setting_error(e: aerospike_core::Error) -> PyErr {
 ///         [Host("10.0.0.1", 3000), Host("10.0.0.2", 3000)]
 ///     )
 ///     client = await new_client(policy, [])
-#[gen_stub_pyclass(module = "_native")]
-#[pyclass(from_py_object, module = "_native", frozen, eq)]
+#[gen_stub_pyclass]
+#[pyclass(from_py_object, module = "aerospike_native._native", frozen, eq)]
 #[derive(Clone, PartialEq)]
 pub struct StaticSeedCandidateProvider {
     _as: Arc<CoreStaticProvider>,
@@ -150,8 +150,8 @@ impl StaticSeedCandidateProvider {
 ///     )
 ///     policy.discovery_merge_policy = SeedMergePolicy.DISCOVERY_ONLY
 ///     client = await new_client(policy, [])
-#[gen_stub_pyclass(module = "_native")]
-#[pyclass(from_py_object, module = "_native", frozen, eq)]
+#[gen_stub_pyclass]
+#[pyclass(from_py_object, module = "aerospike_native._native", frozen, eq)]
 #[derive(Clone, PartialEq)]
 pub struct DnsSeedCandidateProvider {
     _as: Arc<CoreDnsProvider>,
@@ -285,8 +285,8 @@ impl DnsSeedCandidateProvider {
 ///     frozen = boto3.Session().get_credentials().get_frozen_credentials()
 ///     credentials = AwsCredentials(frozen.access_key, frozen.secret_key, frozen.token)
 #[cfg(feature = "discovery-aws")]
-#[gen_stub_pyclass(module = "_native")]
-#[pyclass(from_py_object, module = "_native", frozen, eq)]
+#[gen_stub_pyclass]
+#[pyclass(from_py_object, module = "aerospike_native._native", frozen, eq)]
 #[derive(Clone, PartialEq)]
 pub struct AwsCredentials {
     _as: CoreCredentials,
@@ -393,8 +393,8 @@ impl AwsCredentials {
 ///     )
 ///     client = await new_client(policy, [Host("aerospike.example.com", 3000)])
 #[cfg(feature = "discovery-aws")]
-#[gen_stub_pyclass(module = "_native")]
-#[pyclass(from_py_object, module = "_native", frozen, eq)]
+#[gen_stub_pyclass]
+#[pyclass(from_py_object, module = "aerospike_native._native", frozen, eq)]
 #[derive(Clone)]
 pub struct AwsEc2TagSeedCandidateProvider {
     _as: Arc<CoreAwsProvider>,
@@ -627,8 +627,8 @@ fn python_credentials_hook(hook: Arc<Py<PyAny>>) -> CoreCredentialsHook {
 }
 
 /// What a :class:`SeedCandidateProvider` is told about the call it answers.
-#[gen_stub_pyclass(module = "_native")]
-#[pyclass(module = "_native", frozen)]
+#[gen_stub_pyclass]
+#[pyclass(module = "aerospike_native._native", frozen)]
 pub struct SeedCandidateContext {
     _as: CoreContext,
 }
@@ -704,8 +704,8 @@ impl SeedCandidateContext {
 ///     policy = ClientPolicy()
 ///     policy.seed_candidate_provider = RegistryProvider(registry)
 ///     client = await new_client(policy, [])
-#[gen_stub_pyclass(module = "_native")]
-#[pyclass(module = "_native", name = "SeedCandidateProvider", subclass, frozen)]
+#[gen_stub_pyclass]
+#[pyclass(module = "aerospike_native._native", name = "SeedCandidateProvider", subclass, frozen)]
 pub struct PySeedCandidateProvider {}
 
 #[gen_stub_pymethods]
@@ -1097,8 +1097,8 @@ impl SeedCandidateProvider for PythonSeedProvider {
 ///     policy.address_translator = StaticMapAddressTranslator(
 ///         {"10.0.0.1": "203.0.113.1", "10.0.0.2": "203.0.113.2"}
 ///     )
-#[gen_stub_pyclass(module = "_native")]
-#[pyclass(from_py_object, module = "_native", frozen, eq)]
+#[gen_stub_pyclass]
+#[pyclass(from_py_object, module = "aerospike_native._native", frozen, eq)]
 #[derive(Clone, PartialEq)]
 pub struct StaticMapAddressTranslator {
     ip_map: IndexMap<String, String>,
@@ -1151,8 +1151,8 @@ impl StaticMapAddressTranslator {
 ///         "10.0.0.1:3000": "lb.example.com:30001",
 ///         "BB9020011AC4202": "lb.example.com:30002",
 ///     })
-#[gen_stub_pyclass(module = "_native")]
-#[pyclass(from_py_object, module = "_native", frozen, eq)]
+#[gen_stub_pyclass]
+#[pyclass(from_py_object, module = "aerospike_native._native", frozen, eq)]
 #[derive(Clone, PartialEq)]
 pub struct PortMapAddressTranslator {
     port_map: IndexMap<String, String>,
@@ -1206,8 +1206,8 @@ impl PortMapAddressTranslator {
 ///     policy = ClientPolicy()
 ///     policy.use_services_alternate = True
 ///     policy.address_translator = PassThroughAddressTranslator()
-#[gen_stub_pyclass(module = "_native")]
-#[pyclass(from_py_object, module = "_native", frozen, eq)]
+#[gen_stub_pyclass]
+#[pyclass(from_py_object, module = "aerospike_native._native", frozen, eq)]
 #[derive(Clone, PartialEq)]
 pub struct PassThroughAddressTranslator {
     _as: Arc<CorePassThrough>,

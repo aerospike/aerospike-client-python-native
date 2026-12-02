@@ -47,7 +47,7 @@ type Outcome = (Option<Vec<Host>>, Option<Py<PyBaseException>>, Vec<Host>);
 /// client built from `policy` uses.
 ///
 /// Raises the client's translation-miss error on a strict miss.
-#[gen_stub_pyfunction(module = "_native")]
+#[gen_stub_pyfunction]
 #[pyfunction]
 #[pyo3(
     name = "_conformance_translate",
@@ -76,7 +76,7 @@ pub(crate) fn translate(
 /// `tls_name`, as the TLS handshake checks them. A `tls_name` that is not a
 /// DNS name or an IP address matches nothing.
 #[cfg(feature = "tls")]
-#[gen_stub_pyfunction(module = "_native")]
+#[gen_stub_pyfunction]
 #[pyfunction]
 #[pyo3(name = "_conformance_tls_name_matches")]
 pub(crate) fn tls_name_matches(certificate: &Bound<'_, PyBytes>, tls_name: &str) -> PyResult<bool> {
@@ -99,7 +99,7 @@ pub(crate) fn tls_name_matches(certificate: &Bound<'_, PyBytes>, tls_name: &str)
 /// :meth:`initial` is the refresh at client initialization, each
 /// :meth:`refresh` a periodic one.
 #[gen_stub_pyclass]
-#[pyclass(module = "_native", name = "_ConformanceRefresher")]
+#[pyclass(module = "aerospike_native._native", name = "_ConformanceRefresher")]
 pub(crate) struct ConformanceRefresher {
     refresher: Mutex<Refresher>,
 }
