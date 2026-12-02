@@ -11,7 +11,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 [[package]]
 name = "aerospike-core"
 version = "3.0.0"
-source = "git+https://github.com/aerospike/aerospike-client-rust?rev=88194db#88194dbdc20e0fe97ff51bd53166b09b013daa3b"
+source = "git+https://github.com/aerospike/aerospike-client-rust?rev=a453fa93#a453fa93d0feed5b885bed8ad30f17fa225c7a26"
 dependencies = [
  "aerospike-macro",
  "aerospike-rt",
@@ -24,6 +24,7 @@ dependencies = [
  "futures",
  "hazarc",
  "indexmap",
+ "ipconfig",
  "log",
  "parking_lot",
  "rand 0.10.1",
@@ -39,7 +40,7 @@ dependencies = [
 [[package]]
 name = "aerospike-macro"
 version = "3.0.0"
-source = "git+https://github.com/aerospike/aerospike-client-rust?rev=88194db#88194dbdc20e0fe97ff51bd53166b09b013daa3b"
+source = "git+https://github.com/aerospike/aerospike-client-rust?rev=a453fa93#a453fa93d0feed5b885bed8ad30f17fa225c7a26"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -49,7 +50,7 @@ dependencies = [
 [[package]]
 name = "aerospike-rt"
 version = "3.0.0"
-source = "git+https://github.com/aerospike/aerospike-client-rust?rev=88194db#88194dbdc20e0fe97ff51bd53166b09b013daa3b"
+source = "git+https://github.com/aerospike/aerospike-client-rust?rev=a453fa93#a453fa93d0feed5b885bed8ad30f17fa225c7a26"
 dependencies = [
  "tokio",
 ]
@@ -599,6 +600,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a4f0c30c76f2f4ccee3fe55a2435f691ca00c0e4bd87abe4f4a851b1d4dac39b"
 dependencies = [
  "rustversion",
+]
+
+[[package]]
+name = "ipconfig"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4d40460c0ce33d6ce4b0630ad68ff63d6661961c48b6dba35e5a4d81cfb48222"
+dependencies = [
+ "socket2",
+ "widestring",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1656,6 +1668,12 @@ checksum = "f5f280bbb2b287bc8e7de7e3852945a0ff50d1bbcb5ed42b6c7a568c546df171"
 dependencies = [
  "rustls-pki-types",
 ]
+
+[[package]]
+name = "widestring"
+version = "1.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72069c3113ab32ab29e5584db3c6ec55d416895e60715417b5b883a357c3e471"
 
 [[package]]
 name = "windows-core"
