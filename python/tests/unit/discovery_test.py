@@ -23,6 +23,7 @@ from aerospike_native import (
     AwsCredentials,
     AwsEc2TagSeedCandidateProvider,
     ClientPolicy,
+    DiscoveryExecutionMode,
     DnsRecordType,
     DnsSeedCandidateProvider,
     Host,
@@ -37,6 +38,7 @@ from aerospike_native import (
     new_client_blocking,
 )
 from aerospike_native.exceptions import ClientError
+from aerospike_native.exceptions import ValueError as AerospikeValueError
 
 # No DNS server listens here, so every query fails within the timeout.
 DEAD_RESOLVER = "127.0.0.1:1"
@@ -88,6 +90,7 @@ class TestClientPolicy:
         assert policy.address_translator is None
         assert policy.translation_on_miss == TranslationMissMode.PASS_THROUGH
         assert policy.discovery_merge_policy == SeedMergePolicy.MERGE
+        assert policy.discovery_execution_mode == DiscoveryExecutionMode.THREAD
         assert policy.discovery_refresh_interval == 30000
         assert policy.discovery_tend_refresh_deadline == 100
         assert policy.discovery_refresh_timeout == 10000
@@ -102,10 +105,12 @@ class TestClientPolicy:
         policy = ClientPolicy()
         policy.translation_on_miss = TranslationMissMode.STRICT
         policy.discovery_merge_policy = SeedMergePolicy.DISCOVERY_ONLY
+        policy.discovery_execution_mode = DiscoveryExecutionMode.TEND
         policy.discovery_refresh_interval = 60000
         policy.discovery_tend_refresh_deadline = 400
         assert policy.translation_on_miss == TranslationMissMode.STRICT
         assert policy.discovery_merge_policy == SeedMergePolicy.DISCOVERY_ONLY
+        assert policy.discovery_execution_mode == DiscoveryExecutionMode.TEND
         assert policy.discovery_refresh_interval == 60000
         assert policy.discovery_tend_refresh_deadline == 400
 
@@ -204,7 +209,7 @@ class TestDnsSeedCandidateProvider:
         assert provider.record_type == DnsRecordType.A
         assert provider.port == 3000
         assert provider.tls_name is None
-        assert provider.timeout == 80
+        assert provider.timeout == 2000
         assert provider.servers == [DEAD_RESOLVER]
 
     def test_settings(self):
@@ -248,7 +253,7 @@ class TestAwsEc2TagSeedCandidateProvider:
         assert provider.filters == {"tag:aerospike-cluster": ["prod-a"]}
         assert provider.address_field == AwsAddressField.PRIVATE_IP
         assert (provider.port, provider.tls_name, provider.endpoint) == (3000, None, None)
-        assert (provider.timeout, provider.init_timeout) == (80, 10000)
+        assert (provider.timeout, provider.init_timeout) == (2000, 10000)
         assert provider.credentials is None and provider.credentials_hook is None
 
     def test_settings(self):
@@ -423,7 +428,10 @@ class TestClientConstruction:
         ("settings", "message"),
         [
             ({"discovery_refresh_interval": 500}, "refresh interval 500 must be greater or equal to the tend interval 1000"),
-            ({"discovery_tend_refresh_deadline": 501}, "deadline: 501. Must be > 0 and <= tend interval / 2"),
+            (
+                {"discovery_execution_mode": DiscoveryExecutionMode.TEND, "discovery_tend_refresh_deadline": 501},
+                "deadline: 501. Must be > 0 and <= tend interval / 2",
+            ),
         ],
     )
     def test_invalid_refresh_settings_fail_construction(self, settings, message):
@@ -436,6 +444,21 @@ class TestClientConstruction:
 
     def test_provider_timeout_beyond_the_deadline_fails_construction(self):
         policy = ClientPolicy()
+        policy.discovery_execution_mode = DiscoveryExecutionMode.TEND
         policy.seed_candidate_provider = dns_provider(timeout=200)
         with pytest.raises(ClientError, match="timeout 200 must be less or equal to the discovery tend refresh deadline 100"):
+            new_client_blocking(policy, [Host("127.0.0.1", 1)])
+
+    def test_provider_timeout_beyond_the_refresh_timeout_fails_construction(self):
+        policy = ClientPolicy()
+        policy.discovery_refresh_timeout = 100
+        policy.seed_candidate_provider = dns_provider(timeout=200)
+        with pytest.raises(ClientError, match="timeout 200 must be less or equal to the discovery refresh timeout 100"):
+            new_client_blocking(policy, [Host("127.0.0.1", 1)])
+
+    def test_aws_provider_in_tend_mode_fails_construction(self):
+        policy = ClientPolicy()
+        policy.discovery_execution_mode = DiscoveryExecutionMode.TEND
+        policy.seed_candidate_provider = aws_provider()
+        with pytest.raises(AerospikeValueError, match="runs in discovery execution mode thread only"):
             new_client_blocking(policy, [Host("127.0.0.1", 1)])

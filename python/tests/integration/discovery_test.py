@@ -161,8 +161,10 @@ class TestPythonSeedCandidateProvider:
         assert len(provider.refreshes) == refreshed
         periodic = provider.refreshes[1:]
         assert len(periodic) >= 2
+        # The first periodic refresh can run before the client has passed on a
+        # tend iteration, so only the order is fixed.
         tend_iterations = [ctx.tend_iteration for ctx, _, _ in periodic]
-        assert tend_iterations == sorted(tend_iterations) and tend_iterations[0] > 0
+        assert tend_iterations == sorted(tend_iterations)
         assert len({thread for _, thread, _ in periodic}) == 1
         assert periodic[0][1] != threading.get_native_id()
         assert len(provider.closes) == 1

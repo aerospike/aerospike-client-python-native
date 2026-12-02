@@ -44,6 +44,7 @@ __all__ = [
     "CommitLevel",
     "CommitStatus",
     "Concurrency",
+    "DiscoveryExecutionMode",
     "DnsRecordType",
     "DnsSeedCandidateProvider",
     "DropIndexTask",
@@ -230,10 +231,11 @@ class AwsEc2TagSeedCandidateProvider:
     ``ec2:DescribeInstances`` permission.
 
     Called at client construction, within *init_timeout*, and again every
-    :attr:`ClientPolicy.discovery_refresh_interval` milliseconds on the
-    cluster tend task, within *timeout*. *timeout* may not exceed
-    :attr:`ClientPolicy.discovery_tend_refresh_deadline`: client
-    construction fails otherwise. A failed refresh keeps the previous seeds.
+    :attr:`ClientPolicy.discovery_refresh_interval` milliseconds, within
+    *timeout*. *timeout* may not exceed
+    :attr:`ClientPolicy.discovery_refresh_timeout`, and the provider cannot
+    run with ``DiscoveryExecutionMode.TEND``: client construction fails
+    otherwise. A failed refresh keeps the previous seeds.
 
     Credentials are, in order, the first found of: *credentials*; the
     ``AWS_ACCESS_KEY_ID``, ``AWS_SECRET_ACCESS_KEY`` and
@@ -2353,6 +2355,18 @@ class ClientPolicy:
     @discovery_merge_policy.setter
     def discovery_merge_policy(self, value: SeedMergePolicy) -> None: ...
     @property
+    def discovery_execution_mode(self) -> DiscoveryExecutionMode:
+        r"""
+        Where the periodic refreshes of the seed candidate provider run:
+        on a background task of the client, or on the cluster tend task.
+        In tend mode a refresh must finish within
+        :attr:`discovery_tend_refresh_deadline`, and an
+        :class:`AwsEc2TagSeedCandidateProvider` is refused at client
+        construction. Default: ``DiscoveryExecutionMode.THREAD``.
+        """
+    @discovery_execution_mode.setter
+    def discovery_execution_mode(self, value: DiscoveryExecutionMode) -> None: ...
+    @property
     def discovery_refresh_interval(self) -> builtins.int:
         r"""
         Interval in milliseconds between refreshes of a seed candidate
@@ -2365,12 +2379,15 @@ class ClientPolicy:
     @property
     def discovery_refresh_timeout(self) -> builtins.int:
         r"""
-        Time in milliseconds one periodic refresh of a
-        :class:`SeedCandidateProvider` subclass may take on its refresh
-        thread. A longer refresh's result is discarded and the previous
-        seeds kept, and :meth:`Client.close` waits at most this long for
-        a refresh in progress before the provider is closed. Default:
-        ``10000``.
+        Time in milliseconds one seed refresh may take in thread mode
+        (see :attr:`discovery_execution_mode`); not used in tend mode. The
+        timeout of a :class:`DnsSeedCandidateProvider` or an
+        :class:`AwsEc2TagSeedCandidateProvider` may not exceed it: client
+        construction fails otherwise. For a
+        :class:`SeedCandidateProvider` subclass, a longer refresh's
+        result is discarded and the previous seeds kept.
+        :meth:`Client.close` waits at most this long for a refresh in
+        progress. Default: ``10000``.
 
         Raises:
             ValueError: If set to 0.
@@ -2381,7 +2398,9 @@ class ClientPolicy:
     def discovery_tend_refresh_deadline(self) -> builtins.int:
         r"""
         Time in milliseconds one periodic seed refresh may take on the
-        cluster tend task. A refresh still running at the deadline is
+        cluster tend task, in tend mode (see
+        :attr:`discovery_execution_mode`); not used in thread mode. A
+        refresh still running at the deadline is
         cancelled and the previous seeds kept; after three consecutive
         overruns the provider is no longer called and the seeds of client
         construction are restored. Must be greater than 0 and at most
@@ -2550,12 +2569,14 @@ class DnsSeedCandidateProvider:
     Seed candidate provider that resolves DNS names into seed hosts.
 
     Resolved at client construction and again every
-    :attr:`ClientPolicy.discovery_refresh_interval` milliseconds, on the
-    cluster tend task. Every returned host is an IP address. A refresh
-    must finish within :attr:`ClientPolicy.discovery_tend_refresh_deadline`,
-    so *timeout* may not exceed it: client construction fails otherwise.
-    With the default deadline of 100 ms, only a nearby resolver answers
-    reliably in time.
+    :attr:`ClientPolicy.discovery_refresh_interval` milliseconds. Every
+    returned host is an IP address. *timeout* may not exceed
+    :attr:`ClientPolicy.discovery_refresh_timeout`, or, when
+    :attr:`ClientPolicy.discovery_execution_mode` is
+    ``DiscoveryExecutionMode.TEND``,
+    :attr:`ClientPolicy.discovery_tend_refresh_deadline`: client
+    construction fails otherwise. With the default tend deadline of 100 ms,
+    only a nearby resolver answers reliably in time.
 
     A name that does not resolve is logged at warning level and the
     others are used. When every name fails, a refresh keeps the previous
@@ -8291,6 +8312,31 @@ class Concurrency(enum.Enum):
     """
 
 @typing.final
+class DiscoveryExecutionMode(enum.Enum):
+    r"""
+    Where the periodic refreshes of a seed candidate provider run.
+
+    Example::
+
+        policy = ClientPolicy()
+        policy.seed_candidate_provider = DnsSeedCandidateProvider(
+            ["aerospike.prod.example.com"], timeout=80
+        )
+        policy.discovery_execution_mode = DiscoveryExecutionMode.TEND
+    """
+    THREAD = ...
+    r"""
+    A background task of the client makes every refresh and publishes
+    the seed list; the cluster tend task only reads it. The default.
+    """
+    TEND = ...
+    r"""
+    No task is started: the first refresh runs at client construction
+    and later ones on the cluster tend task, each within
+    :attr:`ClientPolicy.discovery_tend_refresh_deadline`.
+    """
+
+@typing.final
 class DnsRecordType(enum.Enum):
     r"""
     DNS record type a :class:`DnsSeedCandidateProvider` queries.
@@ -8761,7 +8807,7 @@ class SeedMergePolicy(enum.Enum):
     r"""
     Static then discovered seeds at initialization; afterwards each
     refresh's discovered seeds replace the list, and an empty refresh
-    keeps the previous list.
+    leaves it empty.
     """
     DISCOVERY_ONLY = ...
     r"""

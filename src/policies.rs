@@ -2325,7 +2325,6 @@ use crate::TlsConfig;
         // `core_policy` hands to each client.
         pub(crate) seed_candidate_provider: Option<SeedProvider>,
         address_translator: Option<Translator>,
-        discovery_refresh_timeout: u32,
     }
 
     impl ClientPolicy {
@@ -2338,7 +2337,7 @@ use crate::TlsConfig;
                 Some(provider) => Some(provider.to_core(
                     py,
                     Duration::from_millis(u64::from(policy.discovery_refresh_interval)),
-                    Duration::from_millis(u64::from(self.discovery_refresh_timeout)),
+                    Duration::from_millis(u64::from(policy.discovery_refresh_timeout)),
                 )?),
                 None => None,
             };
@@ -2370,7 +2369,6 @@ use crate::TlsConfig;
                 per_client_runtime_workers: None,
                 seed_candidate_provider: None,
                 address_translator: None,
-                discovery_refresh_timeout: 10_000,
             };
 
             Ok(res)
@@ -2921,6 +2919,22 @@ use crate::TlsConfig;
             self._as.discovery_merge_policy = value.into();
         }
 
+        /// Where the periodic refreshes of the seed candidate provider run:
+        /// on a background task of the client, or on the cluster tend task.
+        /// In tend mode a refresh must finish within
+        /// :attr:`discovery_tend_refresh_deadline`, and an
+        /// :class:`AwsEc2TagSeedCandidateProvider` is refused at client
+        /// construction. Default: ``DiscoveryExecutionMode.THREAD``.
+        #[getter]
+        pub fn get_discovery_execution_mode(&self) -> DiscoveryExecutionMode {
+            self._as.discovery_execution_mode.into()
+        }
+
+        #[setter]
+        pub fn set_discovery_execution_mode(&mut self, value: DiscoveryExecutionMode) {
+            self._as.discovery_execution_mode = value.into();
+        }
+
         /// Interval in milliseconds between refreshes of a seed candidate
         /// provider whose seeds can change. Must be at least
         /// :attr:`tend_interval`; client construction fails otherwise.
@@ -2935,18 +2949,21 @@ use crate::TlsConfig;
             self._as.discovery_refresh_interval = interval_millis;
         }
 
-        /// Time in milliseconds one periodic refresh of a
-        /// :class:`SeedCandidateProvider` subclass may take on its refresh
-        /// thread. A longer refresh's result is discarded and the previous
-        /// seeds kept, and :meth:`Client.close` waits at most this long for
-        /// a refresh in progress before the provider is closed. Default:
-        /// ``10000``.
+        /// Time in milliseconds one seed refresh may take in thread mode
+        /// (see :attr:`discovery_execution_mode`); not used in tend mode. The
+        /// timeout of a :class:`DnsSeedCandidateProvider` or an
+        /// :class:`AwsEc2TagSeedCandidateProvider` may not exceed it: client
+        /// construction fails otherwise. For a
+        /// :class:`SeedCandidateProvider` subclass, a longer refresh's
+        /// result is discarded and the previous seeds kept.
+        /// :meth:`Client.close` waits at most this long for a refresh in
+        /// progress. Default: ``10000``.
         ///
         /// Raises:
         ///     ValueError: If set to 0.
         #[getter]
         pub fn get_discovery_refresh_timeout(&self) -> u32 {
-            self.discovery_refresh_timeout
+            self._as.discovery_refresh_timeout
         }
 
         #[setter]
@@ -2956,12 +2973,14 @@ use crate::TlsConfig;
                     "discovery_refresh_timeout must be greater than 0",
                 ));
             }
-            self.discovery_refresh_timeout = timeout_millis;
+            self._as.discovery_refresh_timeout = timeout_millis;
             Ok(())
         }
 
         /// Time in milliseconds one periodic seed refresh may take on the
-        /// cluster tend task. A refresh still running at the deadline is
+        /// cluster tend task, in tend mode (see
+        /// :attr:`discovery_execution_mode`); not used in thread mode. A
+        /// refresh still running at the deadline is
         /// cancelled and the previous seeds kept; after three consecutive
         /// overruns the provider is no longer called and the seeds of client
         /// construction are restored. Must be greater than 0 and at most

@@ -214,9 +214,11 @@ client = await new_client(policy, [])
 ```
 
 The DNS provider is resolved again every `discovery_refresh_interval` (30 s)
-on the cluster tend task, and each refresh must finish within
-`discovery_tend_refresh_deadline` (100 ms), so its `timeout` (80 ms) may not
-exceed the deadline. `StaticSeedCandidateProvider` returns a fixed list.
+on a background task of the client, within its `timeout` (2 s), which may not
+exceed `discovery_refresh_timeout` (10 s). Setting `discovery_execution_mode`
+to `DiscoveryExecutionMode.TEND` moves the refreshes onto the cluster tend
+task, where each must finish within `discovery_tend_refresh_deadline`
+(100 ms), so the provider's `timeout` may not exceed that deadline. `StaticSeedCandidateProvider` returns a fixed list.
 
 For a self-managed cluster on EC2, `AwsEc2TagSeedCandidateProvider` lists
 the running instances that match a set of `DescribeInstances` filters,
@@ -243,8 +245,9 @@ policy.seed_candidate_provider = AwsEc2TagSeedCandidateProvider(
 )
 ```
 
-Like the DNS provider, it refreshes on the tend task, within its `timeout`
-(80 ms); the first refresh, at construction, gets `init_timeout` (10 s).
+Like the DNS provider, it refreshes on a background task, within its `timeout`
+(2 s); the first refresh, at construction, gets `init_timeout` (10 s). It
+cannot run in tend mode.
 
 For any other source, such as a service registry or a cloud API, subclass
 `SeedCandidateProvider`. Its refreshes run on a background thread the client

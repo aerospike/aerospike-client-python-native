@@ -84,7 +84,7 @@ class TestRefresher:
         ("merge_policy", "snapshots"),
         [
             (SeedMergePolicy.MERGE, [[STATIC_SEED, FIRST], [STATIC_SEED, SECOND], [STATIC_SEED]]),
-            (SeedMergePolicy.REPLACE, [[STATIC_SEED, FIRST], [SECOND], [SECOND]]),
+            (SeedMergePolicy.REPLACE, [[STATIC_SEED, FIRST], [SECOND], []]),
             (SeedMergePolicy.DISCOVERY_ONLY, [[FIRST], [SECOND], [STATIC_SEED]]),
         ],
         ids=["merge", "replace", "discovery-only"],

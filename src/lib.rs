@@ -5428,6 +5428,7 @@ fn _native(py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PassThroughAddressTranslator>()?;
     m.add_class::<TranslationMissMode>()?;
     m.add_class::<SeedMergePolicy>()?;
+    m.add_class::<DiscoveryExecutionMode>()?;
     m.add_class::<DnsRecordType>()?;
     m.add_function(wrap_pyfunction!(conformance::translate, m)?)?;
     #[cfg(feature = "tls")]

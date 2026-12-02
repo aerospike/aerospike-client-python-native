@@ -126,12 +126,14 @@ impl StaticSeedCandidateProvider {
 /// Seed candidate provider that resolves DNS names into seed hosts.
 ///
 /// Resolved at client construction and again every
-/// :attr:`ClientPolicy.discovery_refresh_interval` milliseconds, on the
-/// cluster tend task. Every returned host is an IP address. A refresh
-/// must finish within :attr:`ClientPolicy.discovery_tend_refresh_deadline`,
-/// so *timeout* may not exceed it: client construction fails otherwise.
-/// With the default deadline of 100 ms, only a nearby resolver answers
-/// reliably in time.
+/// :attr:`ClientPolicy.discovery_refresh_interval` milliseconds. Every
+/// returned host is an IP address. *timeout* may not exceed
+/// :attr:`ClientPolicy.discovery_refresh_timeout`, or, when
+/// :attr:`ClientPolicy.discovery_execution_mode` is
+/// ``DiscoveryExecutionMode.TEND``,
+/// :attr:`ClientPolicy.discovery_tend_refresh_deadline`: client
+/// construction fails otherwise. With the default tend deadline of 100 ms,
+/// only a nearby resolver answers reliably in time.
 ///
 /// A name that does not resolve is logged at warning level and the
 /// others are used. When every name fails, a refresh keeps the previous
@@ -373,10 +375,11 @@ impl AwsCredentials {
 /// ``ec2:DescribeInstances`` permission.
 ///
 /// Called at client construction, within *init_timeout*, and again every
-/// :attr:`ClientPolicy.discovery_refresh_interval` milliseconds on the
-/// cluster tend task, within *timeout*. *timeout* may not exceed
-/// :attr:`ClientPolicy.discovery_tend_refresh_deadline`: client
-/// construction fails otherwise. A failed refresh keeps the previous seeds.
+/// :attr:`ClientPolicy.discovery_refresh_interval` milliseconds, within
+/// *timeout*. *timeout* may not exceed
+/// :attr:`ClientPolicy.discovery_refresh_timeout`, and the provider cannot
+/// run with ``DiscoveryExecutionMode.TEND``: client construction fails
+/// otherwise. A failed refresh keeps the previous seeds.
 ///
 /// Credentials are, in order, the first found of: *credentials*; the
 /// ``AWS_ACCESS_KEY_ID``, ``AWS_SECRET_ACCESS_KEY`` and

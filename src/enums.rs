@@ -1770,7 +1770,7 @@ pub enum Concurrency {
         Merge,
         /// Static then discovered seeds at initialization; afterwards each
         /// refresh's discovered seeds replace the list, and an empty refresh
-        /// keeps the previous list.
+        /// leaves it empty.
         #[pyo3(name = "REPLACE")]
         Replace,
         /// Discovered seeds only, falling back to the static seeds whenever
@@ -1795,6 +1795,48 @@ pub enum Concurrency {
                 aerospike_core::discovery::SeedMergePolicy::Merge => Self::Merge,
                 aerospike_core::discovery::SeedMergePolicy::Replace => Self::Replace,
                 aerospike_core::discovery::SeedMergePolicy::DiscoveryOnly => Self::DiscoveryOnly,
+            }
+        }
+    }
+
+    /// Where the periodic refreshes of a seed candidate provider run.
+    ///
+    /// Example::
+    ///
+    ///     policy = ClientPolicy()
+    ///     policy.seed_candidate_provider = DnsSeedCandidateProvider(
+    ///         ["aerospike.prod.example.com"], timeout=80
+    ///     )
+    ///     policy.discovery_execution_mode = DiscoveryExecutionMode.TEND
+    #[gen_stub_pyclass_enum]
+    #[pyclass(from_py_object, module = "aerospike_native._native")]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum DiscoveryExecutionMode {
+        /// A background task of the client makes every refresh and publishes
+        /// the seed list; the cluster tend task only reads it. The default.
+        #[pyo3(name = "THREAD")]
+        Thread,
+        /// No task is started: the first refresh runs at client construction
+        /// and later ones on the cluster tend task, each within
+        /// :attr:`ClientPolicy.discovery_tend_refresh_deadline`.
+        #[pyo3(name = "TEND")]
+        Tend,
+    }
+
+    impl From<DiscoveryExecutionMode> for aerospike_core::discovery::DiscoveryExecutionMode {
+        fn from(input: DiscoveryExecutionMode) -> Self {
+            match input {
+                DiscoveryExecutionMode::Thread => Self::Thread,
+                DiscoveryExecutionMode::Tend => Self::Tend,
+            }
+        }
+    }
+
+    impl From<aerospike_core::discovery::DiscoveryExecutionMode> for DiscoveryExecutionMode {
+        fn from(input: aerospike_core::discovery::DiscoveryExecutionMode) -> Self {
+            match input {
+                aerospike_core::discovery::DiscoveryExecutionMode::Thread => Self::Thread,
+                aerospike_core::discovery::DiscoveryExecutionMode::Tend => Self::Tend,
             }
         }
     }
