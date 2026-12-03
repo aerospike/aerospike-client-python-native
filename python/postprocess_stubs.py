@@ -420,6 +420,30 @@ def fix_circular_classattr_refs(content: str) -> str:
     return fixed
 
 
+def fix_forward_default_refs(content: str) -> str:
+    """Replace a default that names a class defined further down with ``...``.
+
+    pyo3_stub_gen renders an enum default as ``Enum.MEMBER`` and emits the
+    enums last, so the signature names a class the stub has not defined yet
+    and linters report an undefined name. The annotation still carries the
+    type; a stub's default value is never evaluated.
+    """
+    defined_at = {m.group(1): m.start() for m in re.finditer(r'^class (\w+)[\s(:]', content, re.MULTILINE)}
+    count = 0
+
+    def replace(match: re.Match) -> str:
+        nonlocal count
+        if defined_at.get(match.group(2), -1) < match.start():
+            return match.group(0)
+        count += 1
+        return f'{match.group(1)}...'
+
+    fixed = re.sub(r'(: (\w+) = )\2\.[A-Z][A-Z0-9_]*(?=[,)])', replace, content)
+    if count:
+        print(f"  ✓ Replaced {count} default(s) naming a class defined later")
+    return fixed
+
+
 def fix_richcmp_stubs(content: str) -> str:
     """Replace ``__richcmp__`` stubs with the ``__eq__`` / ``__ne__`` Python sees.
 
@@ -510,6 +534,34 @@ def ensure_exports(content: str) -> str:
             content = content[:insert_pos] + re_exports + content[insert_pos:]
 
     return content
+
+
+HOST_LIKE_PROTOCOL = '''class _HostLike(typing.Protocol):
+    r"""
+    Any object with a host's name and port, such as the host class of a
+    layer above. The seed candidate providers accept it in place of
+    :class:`Host`, and also read a ``tls_name`` attribute when it has one.
+    """
+    @property
+    def name(self) -> builtins.str: ...
+    @property
+    def port(self) -> builtins.int: ...
+
+'''
+
+
+def add_host_like_protocol(content: str) -> str:
+    """Define the stub-only ``_HostLike`` protocol the provider signatures name.
+
+    It has no runtime counterpart, so it must be added after ``__all__`` is
+    built: ``from ._native import *`` would otherwise promise a name the
+    extension does not have.
+    """
+    first_class = re.search(r'^class ', content, re.MULTILINE)
+    if '_HostLike' not in content or 'class _HostLike(' in content or not first_class:
+        return content
+    print("  ✓ Added the _HostLike protocol")
+    return content[:first_class.start()] + HOST_LIKE_PROTOCOL + content[first_class.start():]
 
 
 def add_dunder_all(content: str) -> str:
@@ -749,8 +801,10 @@ def postprocess_stubs(pyi_file_path: str):
         content = fix_list_policy_write_flags_type(content)
         content = fix_map_write_flags_int_enum(content)
         content = fix_circular_classattr_refs(content)
+        content = fix_forward_default_refs(content)
         content = fix_richcmp_stubs(content)
         content = add_dunder_all(content)
+        content = add_host_like_protocol(content)
         check_no_bare_native_refs(content)
 
         # When processing native module, ensure package structure exists
