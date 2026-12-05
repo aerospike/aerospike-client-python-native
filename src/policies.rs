@@ -2329,15 +2329,14 @@ use crate::TlsConfig;
 
     impl ClientPolicy {
         /// The core policy one client is constructed with. A Python seed
-        /// provider gets an adapter per client, holding that client's
-        /// refresh thread.
+        /// provider gets an adapter per client.
         pub(crate) fn core_policy(&self, py: Python<'_>) -> PyResult<aerospike_core::ClientPolicy> {
             let mut policy = self._as.clone();
             policy.seed_candidate_provider = match &self.seed_candidate_provider {
                 Some(provider) => Some(provider.to_core(
                     py,
-                    Duration::from_millis(u64::from(policy.discovery_refresh_interval)),
                     Duration::from_millis(u64::from(policy.discovery_refresh_timeout)),
+                    policy.discovery_execution_mode == aerospike_core::discovery::DiscoveryExecutionMode::Tend,
                 )?),
                 None => None,
             };
@@ -2923,8 +2922,10 @@ use crate::TlsConfig;
         /// on a background task of the client, or on the cluster tend task.
         /// In tend mode a refresh must finish within
         /// :attr:`discovery_tend_refresh_deadline`, and an
-        /// :class:`AwsEc2TagSeedCandidateProvider` is refused at client
-        /// construction. Default: ``DiscoveryExecutionMode.THREAD``.
+        /// :class:`AwsEc2TagSeedCandidateProvider` or a
+        /// :class:`SeedCandidateProvider` subclass that needs periodic
+        /// refresh is refused at client construction. Default:
+        /// ``DiscoveryExecutionMode.THREAD``.
         #[getter]
         pub fn get_discovery_execution_mode(&self) -> DiscoveryExecutionMode {
             self._as.discovery_execution_mode.into()
@@ -2950,12 +2951,14 @@ use crate::TlsConfig;
         }
 
         /// Time in milliseconds one seed refresh may take in thread mode
-        /// (see :attr:`discovery_execution_mode`); not used in tend mode. The
-        /// timeout of a :class:`DnsSeedCandidateProvider` or an
+        /// (see :attr:`discovery_execution_mode`). In tend mode it limits
+        /// only the single refresh of a :class:`SeedCandidateProvider`
+        /// subclass that needs no periodic refresh. The timeout of a
+        /// :class:`DnsSeedCandidateProvider` or an
         /// :class:`AwsEc2TagSeedCandidateProvider` may not exceed it: client
-        /// construction fails otherwise. For a
-        /// :class:`SeedCandidateProvider` subclass, a longer refresh's
-        /// result is discarded and the previous seeds kept.
+        /// construction fails otherwise. The constructor waits at most this
+        /// long for a subclass's first refresh. A later refresh that takes
+        /// longer is logged and its result still used.
         /// :meth:`Client.close` waits at most this long for a refresh in
         /// progress. Default: ``10000``.
         ///

@@ -456,6 +456,21 @@ class TestClientConstruction:
         with pytest.raises(ClientError, match="timeout 200 must be less or equal to the discovery refresh timeout 100"):
             new_client_blocking(policy, [Host("127.0.0.1", 1)])
 
+    def test_periodic_subclass_provider_in_tend_mode_fails_construction(self):
+        class PeriodicRegistry(SeedCandidateProvider):
+            def refresh_seed_candidates(self, ctx):
+                return [Host("10.0.0.1", 3000)]
+
+            def needs_periodic_refresh(self):
+                return True
+
+        policy = ClientPolicy()
+        policy.discovery_execution_mode = DiscoveryExecutionMode.TEND
+        policy.seed_candidate_provider = PeriodicRegistry()
+        with pytest.raises(AerospikeValueError, match="needs periodic refresh runs in discovery execution mode thread only") as exc_info:
+            new_client_blocking(policy, [Host("127.0.0.1", 1)])
+        assert exc_info.value.result_code == ResultCode.PARAMETER_ERROR
+
     def test_aws_provider_in_tend_mode_fails_construction(self):
         policy = ClientPolicy()
         policy.discovery_execution_mode = DiscoveryExecutionMode.TEND

@@ -125,15 +125,14 @@ class TestRefresher:
         with pytest.raises(ValueError, match="no seed_candidate_provider"):
             _ConformanceRefresher(ClientPolicy(), [])
 
-    def test_subclass_provider_is_rejected(self):
+    def test_subclass_provider_is_refreshed(self):
         class RegistryProvider(SeedCandidateProvider):
             def refresh_seed_candidates(self, ctx):
                 return [FIRST]
 
         policy = ClientPolicy()
         policy.seed_candidate_provider = RegistryProvider()
-        with pytest.raises(ValueError, match="cannot be driven one refresh at a time"):
-            _ConformanceRefresher(policy, [])
+        assert _ConformanceRefresher(policy, []).initial() == ([FIRST], None, [FIRST])
 
 
 class TestTlsNameMatches:

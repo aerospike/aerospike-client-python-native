@@ -2361,8 +2361,10 @@ class ClientPolicy:
         on a background task of the client, or on the cluster tend task.
         In tend mode a refresh must finish within
         :attr:`discovery_tend_refresh_deadline`, and an
-        :class:`AwsEc2TagSeedCandidateProvider` is refused at client
-        construction. Default: ``DiscoveryExecutionMode.THREAD``.
+        :class:`AwsEc2TagSeedCandidateProvider` or a
+        :class:`SeedCandidateProvider` subclass that needs periodic
+        refresh is refused at client construction. Default:
+        ``DiscoveryExecutionMode.THREAD``.
         """
     @discovery_execution_mode.setter
     def discovery_execution_mode(self, value: DiscoveryExecutionMode) -> None: ...
@@ -2380,12 +2382,14 @@ class ClientPolicy:
     def discovery_refresh_timeout(self) -> builtins.int:
         r"""
         Time in milliseconds one seed refresh may take in thread mode
-        (see :attr:`discovery_execution_mode`); not used in tend mode. The
-        timeout of a :class:`DnsSeedCandidateProvider` or an
+        (see :attr:`discovery_execution_mode`). In tend mode it limits
+        only the single refresh of a :class:`SeedCandidateProvider`
+        subclass that needs no periodic refresh. The timeout of a
+        :class:`DnsSeedCandidateProvider` or an
         :class:`AwsEc2TagSeedCandidateProvider` may not exceed it: client
-        construction fails otherwise. For a
-        :class:`SeedCandidateProvider` subclass, a longer refresh's
-        result is discarded and the previous seeds kept.
+        construction fails otherwise. The constructor waits at most this
+        long for a subclass's first refresh. A later refresh that takes
+        longer is logged and its result still used.
         :meth:`Client.close` waits at most this long for a refresh in
         progress. Default: ``10000``.
 
@@ -6649,17 +6653,24 @@ class SeedCandidateProvider:
     Base class for a seed candidate provider written in Python.
 
     Subclass it and override :meth:`refresh_seed_candidates`. The client
-    calls it once at construction. When :meth:`needs_periodic_refresh`
-    returns ``True``, the client also calls it every
-    :attr:`ClientPolicy.discovery_refresh_interval` milliseconds on a
-    background thread it starts for the provider, never on the cluster tend
-    task, so a refresh may block, on a cloud API call for instance. The tend
-    task uses the latest successful result; a refresh that takes longer than
-    :attr:`ClientPolicy.discovery_refresh_timeout` is discarded.
+    calls it once at construction and waits for it for at most
+    :attr:`ClientPolicy.discovery_refresh_timeout`. When
+    :meth:`needs_periodic_refresh` returns ``True``, the client also calls it
+    every :attr:`ClientPolicy.discovery_refresh_interval` milliseconds, and
+    sooner when it has lost every node. Each call runs on a thread of its
+    own, never on the cluster tend task, so a refresh may block, on a cloud
+    API call for instance. A refresh that takes longer than the refresh
+    timeout is logged and its result still used.
 
-    Each client calls the provider from one thread at a time, so it needs no
-    locking of its own; a provider shared by several clients is called by
-    each of them.
+    A provider that needs periodic refresh runs in
+    ``DiscoveryExecutionMode.THREAD`` only; client construction fails in
+    tend mode. One that is called once, at construction, is accepted in
+    either mode. When that one call outlasts the refresh timeout the client
+    stops waiting and does not use its result.
+
+    Each client makes one call at a time, so the provider needs no locking
+    of its own; a provider shared by several clients is called by each of
+    them.
 
     Example::
 
@@ -6704,9 +6715,10 @@ class SeedCandidateProvider:
         """
     def close(self) -> None:
         r"""
-        Releases the provider's resources. Called once per client, after
-        :meth:`Client.close` and after the last refresh has returned. The
-        default does nothing.
+        Releases the provider's resources. Called once per client, at
+        :meth:`Client.close`, or after it when a refresh is still running:
+        never beside a refresh. Not called for a client whose construction
+        failed. The default does nothing.
         """
 
 @typing.final
@@ -8014,9 +8026,7 @@ class _ConformanceRefresher:
         r"""
         A refresher over `policy.seed_candidate_provider`.
 
-        Raises ``ValueError`` when the policy has no provider, or has a
-        ``SeedCandidateProvider`` subclass: that answers periodic refreshes
-        from its own thread, so it cannot be driven one refresh at a time.
+        Raises ``ValueError`` when the policy has no provider.
         """
     @staticmethod
     def scripted(policy: ClientPolicy, results: typing.Sequence[typing.Sequence[Host]], static_seeds: typing.Sequence[Host]) -> _ConformanceRefresher:
