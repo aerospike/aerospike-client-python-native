@@ -13,11 +13,9 @@
 // License for the specific language governing permissions and limitations under
 // the License.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use aerospike_core::discovery::dns::{
     self as core_dns, DnsSeedCandidateProvider as CoreDnsProvider,
@@ -680,17 +678,24 @@ impl SeedCandidateContext {
 /// Base class for a seed candidate provider written in Python.
 ///
 /// Subclass it and override :meth:`refresh_seed_candidates`. The client
-/// calls it once at construction. When :meth:`needs_periodic_refresh`
-/// returns ``True``, the client also calls it every
-/// :attr:`ClientPolicy.discovery_refresh_interval` milliseconds on a
-/// background thread it starts for the provider, never on the cluster tend
-/// task, so a refresh may block, on a cloud API call for instance. The tend
-/// task uses the latest successful result; a refresh that takes longer than
-/// :attr:`ClientPolicy.discovery_refresh_timeout` is discarded.
+/// calls it once at construction and waits for it for at most
+/// :attr:`ClientPolicy.discovery_refresh_timeout`. When
+/// :meth:`needs_periodic_refresh` returns ``True``, the client also calls it
+/// every :attr:`ClientPolicy.discovery_refresh_interval` milliseconds, and
+/// sooner when it has lost every node. Each call runs on a thread of its
+/// own, never on the cluster tend task, so a refresh may block, on a cloud
+/// API call for instance. A refresh that takes longer than the refresh
+/// timeout is logged and its result still used.
 ///
-/// Each client calls the provider from one thread at a time, so it needs no
-/// locking of its own; a provider shared by several clients is called by
-/// each of them.
+/// A provider that needs periodic refresh runs in
+/// ``DiscoveryExecutionMode.THREAD`` only; client construction fails in
+/// tend mode. One that is called once, at construction, is accepted in
+/// either mode. When that one call outlasts the refresh timeout the client
+/// stops waiting and does not use its result.
+///
+/// Each client makes one call at a time, so the provider needs no locking
+/// of its own; a provider shared by several clients is called by each of
+/// them.
 ///
 /// Example::
 ///
@@ -752,9 +757,10 @@ impl PySeedCandidateProvider {
         false
     }
 
-    /// Releases the provider's resources. Called once per client, after
-    /// :meth:`Client.close` and after the last refresh has returned. The
-    /// default does nothing.
+    /// Releases the provider's resources. Called once per client, at
+    /// :meth:`Client.close`, or after it when a refresh is still running:
+    /// never beside a refresh. Not called for a client whose construction
+    /// failed. The default does nothing.
     pub fn close(&self) {}
 }
 
@@ -777,24 +783,30 @@ const SEED_PROVIDER_TYPES: &str =
 
 impl SeedProvider {
     /// The provider one client uses. A Python provider gets its own adapter
-    /// per client, which owns that client's refresh thread.
+    /// per client, which closes it with that client.
     pub(crate) fn to_core(
         &self,
         py: Python<'_>,
-        refresh_interval: Duration,
         refresh_timeout: Duration,
+        tend_mode: bool,
     ) -> PyResult<SharedSeedCandidateProvider> {
         Ok(match self {
             SeedProvider::Static(p) => p._as.clone(),
             SeedProvider::Dns(p) => p._as.clone(),
             #[cfg(feature = "discovery-aws")]
             SeedProvider::Aws(p) => p._as.clone(),
-            SeedProvider::Python(provider) => Arc::new(PythonSeedProvider::new(
-                py,
-                provider.clone(),
-                refresh_interval,
-                refresh_timeout,
-            )?),
+            SeedProvider::Python(provider) => {
+                let adapter = PythonSeedProvider::new(py, provider.clone(), refresh_timeout)?;
+                if tend_mode && adapter.periodic {
+                    return Err(RustClientError(CoreError::invalid_argument(
+                        "A SeedCandidateProvider subclass that needs periodic refresh runs in \
+                         discovery execution mode thread only: a Python call cannot be held to \
+                         a tend deadline",
+                    ))
+                    .into());
+                }
+                Arc::new(adapter)
+            }
         })
     }
 }
@@ -849,43 +861,30 @@ impl PyStubType for SeedProvider {
 
 /// Runs a Python seed provider for one client.
 ///
-/// A Python call cannot honor the tend task's refresh deadline: it waits for
-/// the GIL, and cancelling the future leaves the call running. The call at
-/// construction runs on a short-lived thread that exits when it returns.
-/// Later calls run on a refresh thread of the adapter's own only when
-/// `needs_periodic_refresh` is true. The tend task only reads the latest
-/// successful result.
+/// Each call runs on a thread of its own that ends when the call returns: a
+/// Python call waits for the GIL and cannot be cancelled, so it must not hold
+/// a runtime worker. For the same reason the adapter declares no deadline
+/// support, which keeps a provider that needs periodic refresh off the tend
+/// task. A provider that needs none is called once, at construction, with no
+/// limit from the client, so the adapter stops waiting for it after
+/// `refresh_timeout`.
 struct PythonSeedProvider {
     shared: Arc<Shared>,
     periodic: bool,
-    refresh_interval: Duration,
     refresh_timeout: Duration,
-    initialized: AtomicBool,
-    refresher: Mutex<Option<Refresher>>,
 }
 
-/// What the adapter and its refresh thread share.
+/// What the adapter and its call threads share.
 struct Shared {
     provider: Arc<Py<PyAny>>,
     name: String,
-    seeds: Mutex<Vec<CoreHost>>,
-    ctx: Mutex<CoreContext>,
-}
-
-/// The refresh thread's handles. Dropping `stop` ends the thread, which
-/// then closes the provider and signals `done`.
-struct Refresher {
-    stop: mpsc::Sender<()>,
-    done: mpsc::Receiver<()>,
+    /// Whether the provider is closed. Held for the length of each Python
+    /// call, so the close never runs beside a refresh.
+    closed: Mutex<bool>,
 }
 
 impl PythonSeedProvider {
-    fn new(
-        py: Python<'_>,
-        provider: Arc<Py<PyAny>>,
-        refresh_interval: Duration,
-        refresh_timeout: Duration,
-    ) -> PyResult<Self> {
+    fn new(py: Python<'_>, provider: Arc<Py<PyAny>>, refresh_timeout: Duration) -> PyResult<Self> {
         let bound = provider.bind(py);
         let periodic = bound
             .call_method0(intern!(py, "needs_periodic_refresh"))?
@@ -895,37 +894,11 @@ impl PythonSeedProvider {
             shared: Arc::new(Shared {
                 provider,
                 name,
-                seeds: Mutex::new(Vec::new()),
-                ctx: Mutex::new(CoreContext::new(None, Vec::new(), 0)),
+                closed: Mutex::new(false),
             }),
             periodic,
-            refresh_interval,
             refresh_timeout,
-            initialized: AtomicBool::new(false),
-            refresher: Mutex::new(None),
         })
-    }
-
-    fn start_refresher(&self) {
-        let (stop, stop_rx) = mpsc::channel();
-        let (done_tx, done) = mpsc::channel();
-        let shared = self.shared.clone();
-        let (interval, timeout) = (self.refresh_interval, self.refresh_timeout);
-        let spawned = thread::Builder::new()
-            .name("aerospike-seed-refresh".to_string())
-            .spawn(move || {
-                shared.refresh_periodically(&stop_rx, interval, timeout);
-                let _ = done_tx.send(());
-            });
-        match spawned {
-            Ok(_) => *self.refresher.lock() = Some(Refresher { stop, done }),
-            Err(e) => warn!(
-                target: "aerospike_native",
-                "Seed candidate provider {}: cannot start its refresh thread, so it is \
-                 not refreshed: {e}",
-                self.shared.name
-            ),
-        }
     }
 }
 
@@ -933,8 +906,8 @@ impl PythonSeedProvider {
 /// `work` returns.
 ///
 /// `spawn_blocking` would keep an idle worker on the blocking pool for the
-/// pool's keep-alive after `work` returns, so a provider that needs no
-/// periodic refresh would leave a thread behind it.
+/// pool's keep-alive after `work` returns, so a provider would leave a
+/// thread behind it between refreshes.
 async fn on_short_lived_thread<T, F>(name: &str, work: F) -> Result<T, String>
 where
     T: Send + 'static,
@@ -951,8 +924,12 @@ where
 }
 
 impl Shared {
-    /// Calls the provider; `None` when the interpreter is shutting down.
-    fn refresh(&self, ctx: &CoreContext) -> Option<Result<Vec<CoreHost>, String>> {
+    /// Calls the provider, unless it is closed.
+    fn refresh(&self, ctx: &CoreContext) -> Result<Vec<CoreHost>, String> {
+        let closed = self.closed.lock();
+        if *closed {
+            return Err("the provider is closed".to_string());
+        }
         Python::try_attach(|py| {
             let ctx = SeedCandidateContext { _as: ctx.clone() };
             let result = self
@@ -973,41 +950,25 @@ impl Shared {
                 .collect::<PyResult<Vec<_>>>()
                 .map_err(|e| format!("refresh_seed_candidates returned an invalid host: {e}"))
         })
+        .unwrap_or_else(|| Err("the Python interpreter is shutting down".to_string()))
     }
 
-    /// The refresh thread's body: refreshes every `interval` until `stop` is
-    /// dropped, then closes the provider.
-    fn refresh_periodically(
-        &self,
-        stop: &mpsc::Receiver<()>,
-        interval: Duration,
-        timeout: Duration,
-    ) {
-        while let Err(RecvTimeoutError::Timeout) = stop.recv_timeout(interval) {
-            let ctx = self.ctx.lock().clone();
-            let started = Instant::now();
-            match self.refresh(&ctx) {
-                None => return,
-                Some(Ok(hosts)) if started.elapsed() <= timeout => *self.seeds.lock() = hosts,
-                Some(Ok(_)) => warn!(
-                    target: "aerospike_native",
-                    "Seed candidate provider {} took {} ms, more than the discovery refresh \
-                     timeout of {} ms; its result is discarded",
-                    self.name,
-                    started.elapsed().as_millis(),
-                    timeout.as_millis()
-                ),
-                Some(Err(e)) => warn!(
-                    target: "aerospike_native",
-                    "Seed candidate provider {} failed; the previous seeds are kept: {e}",
-                    self.name
-                ),
-            }
+    /// Closes the provider once no refresh is running. `waiting` is called
+    /// first when one is.
+    fn close(&self, waiting: impl FnOnce()) {
+        let mut closed = self.closed.try_lock().unwrap_or_else(|| {
+            warn!(
+                target: "aerospike_native",
+                "Seed candidate provider {} is still refreshing; it is closed once the refresh \
+                 returns",
+                self.name
+            );
+            waiting();
+            self.closed.lock()
+        });
+        if std::mem::replace(&mut *closed, true) {
+            return;
         }
-        self.close();
-    }
-
-    fn close(&self) {
         let result = Python::try_attach(|py| {
             self.provider
                 .bind(py)
@@ -1023,58 +984,58 @@ impl Shared {
 #[async_trait::async_trait]
 impl SeedCandidateProvider for PythonSeedProvider {
     async fn refresh_seed_candidates(&self, ctx: &CoreContext) -> CoreResult<Vec<CoreHost>> {
-        if self.initialized.swap(true, Ordering::AcqRel) {
-            self.shared.ctx.lock().tend_iteration = ctx.tend_iteration;
-            return Ok(self.shared.seeds.lock().clone());
-        }
-        *self.shared.ctx.lock() = ctx.clone();
         let (shared, call_ctx) = (self.shared.clone(), ctx.clone());
-        let result =
-            on_short_lived_thread("aerospike-seed-once", move || shared.refresh(&call_ctx))
+        let call =
+            on_short_lived_thread("aerospike-seed-refresh", move || shared.refresh(&call_ctx));
+        let result = if self.periodic {
+            call.await
+        } else {
+            tokio::time::timeout(self.refresh_timeout, call)
                 .await
-                .map_err(|e| {
-                    CoreError::client_error(format!("Seed candidate provider failed: {e}"))
+                .map_err(|_| {
+                    CoreError::client_error(format!(
+                        "First refresh did not complete within the discovery refresh timeout {}ms",
+                        self.refresh_timeout.as_millis()
+                    ))
                 })?
-                .unwrap_or_else(|| Err("the Python interpreter is shutting down".to_string()));
-        if let Ok(hosts) = &result {
-            self.shared.seeds.lock().clone_from(hosts);
-        }
-        if self.periodic {
-            self.start_refresher();
-        }
-        result.map_err(CoreError::client_error)
+        };
+        result
+            .map_err(|e| CoreError::client_error(format!("Seed candidate provider failed: {e}")))?
+            .map_err(CoreError::client_error)
     }
 
     fn needs_periodic_refresh(&self) -> bool {
         self.periodic
     }
 
-    /// `true`: on the tend task the adapter only reads the latest result.
+    /// `false`: a Python call cannot be held to the tend task's deadline.
     fn supports_deadline(&self) -> bool {
-        true
+        false
     }
 
+    /// Returns once the provider is closed, or at once when a refresh is
+    /// still running: the provider is then closed when that refresh returns.
     async fn close(&self) -> CoreResult<()> {
-        let refresher = self.refresher.lock().take();
         let shared = self.shared.clone();
-        let timeout = self.refresh_timeout;
-        on_short_lived_thread("aerospike-seed-close", move || match refresher {
-            Some(Refresher { stop, done }) => {
-                drop(stop);
-                if done.recv_timeout(timeout).is_err() {
-                    warn!(
-                        target: "aerospike_native",
-                        "Seed candidate provider {} is still refreshing after {} ms; it is \
-                         closed once the refresh returns",
-                        shared.name,
-                        timeout.as_millis()
-                    );
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        thread::Builder::new()
+            .name("aerospike-seed-close".to_string())
+            .spawn(move || {
+                let mut tx = Some(tx);
+                shared.close(|| {
+                    if let Some(tx) = tx.take() {
+                        let _ = tx.send(());
+                    }
+                });
+                if let Some(tx) = tx {
+                    let _ = tx.send(());
                 }
-            }
-            None => shared.close(),
-        })
-        .await
-        .map_err(|e| CoreError::client_error(format!("Seed candidate provider close failed: {e}")))
+            })
+            .map_err(|e| {
+                CoreError::client_error(format!("Seed candidate provider close failed: {e}"))
+            })?;
+        let _ = rx.await;
+        Ok(())
     }
 
     fn name(&self) -> String {

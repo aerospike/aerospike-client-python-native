@@ -38,15 +38,19 @@ from aerospike_native import (
     AwsCredentials,
     AwsEc2TagSeedCandidateProvider,
     ClientPolicy,
+    DiscoveryExecutionMode,
     Host,
     PortMapAddressTranslator,
+    ResultCode,
     SeedCandidateProvider,
     SeedMergePolicy,
     StaticMapAddressTranslator,
     StaticSeedCandidateProvider,
     TranslationMissMode,
     new_client,
+    new_client_blocking,
 )
+from aerospike_native.exceptions import ClientError
 from fixtures import sc_client_policy, sc_host
 
 
@@ -69,27 +73,63 @@ def _periodic_policy(provider: SeedCandidateProvider) -> ClientPolicy:
     return cp
 
 
-class RecordingProvider(SeedCandidateProvider):
-    """Returns the test seed, recording each refresh and each close."""
+_UNREACHABLE = Host("127.0.0.1", 1)
 
-    def __init__(self, periodic=False, refresh_delay=0.0, seed=None):
+
+class RecordingProvider(SeedCandidateProvider):
+    """Returns the test seed, recording each refresh and each close.
+
+    ``first_delay`` and ``first_seed`` apply to the refresh at client
+    construction, ``refresh_delay`` to every later one.
+    """
+
+    def __init__(self, periodic=False, refresh_delay=0.0, seed=None, first_delay=0.0, first_seed=None):
         self.periodic = periodic
         self.refresh_delay = refresh_delay
+        self.first_delay = first_delay
         self.seed = seed or _seed()
+        self.first_seed = first_seed or self.seed
         self.refreshes = []
+        self.returned = []
         self.closes = []
 
     def refresh_seed_candidates(self, ctx):
         self.refreshes.append((ctx, threading.get_native_id(), time.monotonic()))
-        if len(self.refreshes) > 1:
-            time.sleep(self.refresh_delay)
-        return [self.seed]
+        first = len(self.refreshes) == 1
+        time.sleep(self.first_delay if first else self.refresh_delay)
+        self.returned.append(time.monotonic())
+        return [self.first_seed if first else self.seed]
 
     def needs_periodic_refresh(self):
         return self.periodic
 
     def close(self):
         self.closes.append(time.monotonic())
+
+
+@pytest.fixture(params=["async", "blocking"])
+def connect(request):
+    """Connects on the async or the blocking runtime. Returns the client and a coroutine function closing it."""
+
+    async def _connect(policy, hosts):
+        if request.param == "async":
+            client = await new_client(policy, hosts)
+            return client, client.close
+        client = await asyncio.to_thread(new_client_blocking, policy, hosts)
+
+        async def close():
+            await asyncio.to_thread(client.close_blocking)
+
+        return client, close
+
+    return _connect
+
+
+async def _wait_until(condition, what, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, what
+        await asyncio.sleep(0.05)
 
 
 class TestSeedCandidateProvider:
@@ -123,14 +163,14 @@ class TestPythonSeedCandidateProvider:
         cp = _policy()
         cp.seed_candidate_provider = provider
         cp.discovery_merge_policy = SeedMergePolicy.DISCOVERY_ONLY
-        client = await new_client(cp, [Host("127.0.0.1", 1)])
+        client = await new_client(cp, [_UNREACHABLE])
         try:
             assert client.is_connected()
         finally:
             await client.close()
         [(ctx, _, _)] = provider.refreshes
         assert ctx.tend_iteration == 0
-        assert ctx.configured_seeds == [Host("127.0.0.1", 1)]
+        assert ctx.configured_seeds == [_UNREACHABLE]
         assert len(provider.closes) == 1
 
     async def test_provider_may_return_host_shaped_objects(self):
@@ -149,24 +189,22 @@ class TestPythonSeedCandidateProvider:
         finally:
             await client.close()
 
-    async def test_periodic_provider_is_refreshed_until_close(self):
+    async def test_periodic_provider_is_refreshed_until_close(self, connect):
         provider = RecordingProvider(periodic=True)
-        client = await new_client(_periodic_policy(provider), [])
+        _, close = await connect(_periodic_policy(provider), [])
         try:
             await asyncio.sleep(1.5)
         finally:
-            await client.close()
+            await close()
         refreshed = len(provider.refreshes)
         await asyncio.sleep(0.6)
         assert len(provider.refreshes) == refreshed
         periodic = provider.refreshes[1:]
         assert len(periodic) >= 2
-        # The first periodic refresh can run before the client has passed on a
-        # tend iteration, so only the order is fixed.
         tend_iterations = [ctx.tend_iteration for ctx, _, _ in periodic]
+        assert tend_iterations[0] > 0
         assert tend_iterations == sorted(tend_iterations)
-        assert len({thread for _, thread, _ in periodic}) == 1
-        assert periodic[0][1] != threading.get_native_id()
+        assert all(thread != threading.get_native_id() for _, thread, _ in periodic)
         assert len(provider.closes) == 1
 
     async def test_non_periodic_provider_leaves_no_thread(self):
@@ -194,7 +232,7 @@ class TestPythonSeedCandidateProvider:
         warm_up = _policy()
         warm_up.seed_candidate_provider = StaticSeedCandidateProvider([seed])
         warm_up.discovery_merge_policy = SeedMergePolicy.DISCOVERY_ONLY
-        client = await new_client(warm_up, [Host("127.0.0.1", 1)])
+        client = await new_client(warm_up, [_UNREACHABLE])
         await client.close()
         before = threads()
 
@@ -202,7 +240,7 @@ class TestPythonSeedCandidateProvider:
         cp = _policy()
         cp.seed_candidate_provider = provider
         cp.discovery_merge_policy = SeedMergePolicy.DISCOVERY_ONLY
-        client = await new_client(cp, [Host("127.0.0.1", 1)])
+        client = await new_client(cp, [_UNREACHABLE])
         try:
             await asyncio.sleep(1.5)
             connected = threads()
@@ -215,20 +253,90 @@ class TestPythonSeedCandidateProvider:
         assert len(provider.refreshes) == 1
         assert len(provider.closes) == 1
 
-    async def test_close_waits_for_a_refresh_in_progress(self):
+    async def test_close_waits_for_a_refresh_in_progress(self, connect):
         provider = RecordingProvider(periodic=True, refresh_delay=1.0)
-        client = await new_client(_periodic_policy(provider), [])
+        _, close = await connect(_periodic_policy(provider), [])
         try:
-            deadline = time.monotonic() + 5
-            while len(provider.refreshes) < 2:
-                assert time.monotonic() < deadline, "no periodic refresh started"
-                await asyncio.sleep(0.05)
+            await _wait_until(lambda: len(provider.refreshes) >= 2, "no periodic refresh started")
         finally:
-            await client.close()
+            await close()
         [closed_at] = provider.closes
         refresh_started = provider.refreshes[-1][2]
         assert closed_at >= refresh_started + provider.refresh_delay
         assert len(provider.refreshes) == 2
+
+    async def test_late_periodic_refresh_is_used(self, connect):
+        """A periodic refresh that outlasts the refresh timeout still supplies the seeds.
+
+        Only the first refresh is on time, and its seed is unreachable.
+        """
+        provider = RecordingProvider(periodic=True, refresh_delay=0.6, first_seed=_UNREACHABLE)
+        cp = _periodic_policy(provider)
+        cp.discovery_refresh_timeout = 100
+        cp.discovery_merge_policy = SeedMergePolicy.DISCOVERY_ONLY
+        cp.fail_if_not_connected = False
+        client, close = await connect(cp, [])
+        try:
+            await _wait_until(client.is_connected, "the late refresh's seed was not used")
+        finally:
+            await close()
+
+    async def test_losing_every_node_refreshes_ahead_of_the_interval(self, connect):
+        provider = RecordingProvider(periodic=True, first_seed=_UNREACHABLE)
+        cp = _periodic_policy(provider)
+        cp.discovery_refresh_interval = 60_000
+        cp.discovery_merge_policy = SeedMergePolicy.DISCOVERY_ONLY
+        cp.fail_if_not_connected = False
+        client, close = await connect(cp, [])
+        try:
+            await _wait_until(client.is_connected, "no refresh ran ahead of the interval")
+        finally:
+            await close()
+        assert len(provider.refreshes) == 2
+
+    @pytest.mark.parametrize("periodic", [True, False], ids=["periodic", "once"])
+    async def test_construction_waits_no_longer_than_the_refresh_timeout(self, connect, periodic):
+        """The constructor falls back to its own seeds, and the close does not wait out the refresh."""
+        provider = RecordingProvider(periodic=periodic, first_delay=2.0, refresh_delay=0.0)
+        cp = _periodic_policy(provider)
+        cp.discovery_refresh_timeout = 300
+        started = time.monotonic()
+        client, close = await connect(cp, [_seed()])
+        try:
+            assert time.monotonic() - started < 1.5
+            assert client.is_connected()
+        finally:
+            await close()
+        assert time.monotonic() - started < 1.5
+        assert not provider.closes
+        await _wait_until(lambda: provider.closes, "the provider was not closed")
+        [closed_at] = provider.closes
+        assert closed_at >= provider.returned[0]
+        assert len(provider.refreshes) == 1
+
+    async def test_slow_single_refresh_with_no_seed_left_fails_construction(self, connect):
+        provider = RecordingProvider(first_delay=1.0)
+        cp = _policy()
+        cp.seed_candidate_provider = provider
+        cp.discovery_refresh_timeout = 200
+        started = time.monotonic()
+        with pytest.raises(ClientError, match="First refresh did not complete within the discovery refresh timeout 200ms") as exc_info:
+            await connect(cp, [])
+        assert time.monotonic() - started < 0.9
+        assert exc_info.value.result_code == ResultCode.SEED_DISCOVERY_FAILED
+
+    async def test_provider_called_once_is_accepted_in_tend_mode(self, connect):
+        provider = RecordingProvider()
+        cp = _policy()
+        cp.seed_candidate_provider = provider
+        cp.discovery_execution_mode = DiscoveryExecutionMode.TEND
+        cp.discovery_merge_policy = SeedMergePolicy.DISCOVERY_ONLY
+        client, close = await connect(cp, [_UNREACHABLE])
+        try:
+            assert client.is_connected()
+        finally:
+            await close()
+        assert len(provider.refreshes) == 1
 
 
 @pytest.fixture

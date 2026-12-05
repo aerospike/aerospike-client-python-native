@@ -250,11 +250,13 @@ Like the DNS provider, it refreshes on a background task, within its `timeout`
 cannot run in tend mode.
 
 For any other source, such as a service registry or a cloud API, subclass
-`SeedCandidateProvider`. Its refreshes run on a background thread the client
-starts for the provider, not on the tend task, so a refresh may block; the
-tend task uses the latest successful result. A refresh that takes longer than
-`discovery_refresh_timeout` (10 s) is discarded, and `client.close()` waits up
-to that long for one in progress before calling the provider's `close`:
+`SeedCandidateProvider`. Each refresh runs on a thread of its own, not on the
+tend task, so a refresh may block. Client construction waits up to
+`discovery_refresh_timeout` (10 s) for the first one. A later refresh that
+takes longer is logged and its result still used. `client.close()` waits up to
+that long for a refresh in progress, and the provider's `close` is called only
+once that refresh has returned. A provider that needs periodic refresh cannot
+run in tend mode:
 
 ```python
 from aerospike_native import Host, SeedCandidateProvider
