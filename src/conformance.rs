@@ -35,7 +35,6 @@ use pyo3::types::PyBytes;
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
 
 use crate::blocking::run_blocking;
-use crate::discovery::SeedProvider;
 use crate::errors::RustClientError;
 use crate::{ClientPolicy, Host};
 
@@ -137,17 +136,9 @@ impl ConformanceRefresher {
 impl ConformanceRefresher {
     /// A refresher over `policy.seed_candidate_provider`.
     ///
-    /// Raises ``ValueError`` when the policy has no provider, or has a
-    /// ``SeedCandidateProvider`` subclass: that answers periodic refreshes
-    /// from its own thread, so it cannot be driven one refresh at a time.
+    /// Raises ``ValueError`` when the policy has no provider.
     #[new]
     fn new(py: Python<'_>, policy: &ClientPolicy, static_seeds: Vec<Host>) -> PyResult<Self> {
-        if let Some(SeedProvider::Python(_)) = policy.seed_candidate_provider {
-            return Err(PyValueError::new_err(
-                "a SeedCandidateProvider subclass refreshes on its own thread, so it cannot be \
-                 driven one refresh at a time",
-            ));
-        }
         let core = policy.core_policy(py)?;
         let provider = core
             .seed_candidate_provider
