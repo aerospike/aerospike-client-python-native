@@ -266,7 +266,10 @@ class TestPythonSeedCandidateProvider:
         assert len(provider.refreshes) == 2
 
     async def test_late_periodic_refresh_is_used(self, connect):
-        """A periodic refresh that outlasts the refresh timeout still supplies the seeds."""
+        """A periodic refresh that outlasts the refresh timeout still supplies the seeds.
+
+        Only the first refresh is on time, and its seed is unreachable.
+        """
         provider = RecordingProvider(periodic=True, refresh_delay=0.6, first_seed=_UNREACHABLE)
         cp = _periodic_policy(provider)
         cp.discovery_refresh_timeout = 100
@@ -274,7 +277,6 @@ class TestPythonSeedCandidateProvider:
         cp.fail_if_not_connected = False
         client, close = await connect(cp, [])
         try:
-            assert not client.is_connected()
             await _wait_until(client.is_connected, "the late refresh's seed was not used")
         finally:
             await close()

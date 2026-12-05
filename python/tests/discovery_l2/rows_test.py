@@ -16,9 +16,10 @@
 """Rows N-6, N-8 and N-12 against the default topology: what the client
 reports and does that a driver run through the shared L2 harness does not
 show, namely TLS name validation, the translation miss warning and a re-seed
-that leaves the seed provider alone. Every case seeds the first listener and
-builds its own policy."""
+that does not wait for the seed provider. Every case seeds the first listener
+and builds its own policy."""
 
+import threading
 import time
 
 import l2_capture as capture
@@ -38,14 +39,20 @@ REFRESH_INTERVAL = 600_000
 
 
 class CountingSeedProvider(SeedCandidateProvider):
-    """Seed provider that returns fixed seeds and records the time of every call."""
+    """Seed provider that returns fixed seeds and records the time of every call.
+
+    Every call after the first blocks until ``release`` is set.
+    """
 
     def __init__(self, seeds: list[Host]) -> None:
         self.calls: list[float] = []
         self.seeds = seeds
+        self.release = threading.Event()
 
     def refresh_seed_candidates(self, ctx) -> list[Host]:
         self.calls.append(time.monotonic())
+        if len(self.calls) > 1:
+            self.release.wait(timeout=30)
         return self.seeds
 
     def needs_periodic_refresh(self) -> bool:
@@ -172,12 +179,12 @@ async def test_n8_strict_miss_creates_no_node():
     await client.close()
 
 
-async def test_n12_reseed_on_zero_active_nodes():
-    """N-12: re-seed on zero active nodes. With every listener disabled the
-    client drops to zero nodes; once they are enabled again it re-seeds from
-    the seeds it holds within 2 x tend_interval plus the connect timeout,
-    without a seed provider refresh, and the partition map is complete
-    again."""
+async def test_n12_reseed_on_zero_active_nodes_thread():
+    """N-12, execution mode thread: the zero-node outage makes exactly one
+    urgent refresh on the discovery task, and the re-seed from the seeds the
+    client holds still lands within 2 x tend_interval plus the connect
+    timeout, while that refresh is still blocked in the provider. The
+    partition map is complete again."""
     node_list = await topo.nodes()
     provider = CountingSeedProvider([await topo.seed()])
     policy = topo.policy()
@@ -186,39 +193,46 @@ async def test_n12_reseed_on_zero_active_nodes():
     policy.address_translator = rows.port_map(topo.port_map_by_endpoint(node_list))
 
     client = await rows.connect(policy, [])
-    names = await topo.node_names()
-    await topo.wait_nodes(client, names)
-    await topo.assert_all_partitions_owned("N-12-before", client)
+    try:
+        names = await topo.node_names()
+        await topo.wait_nodes(client, names)
+        await topo.assert_all_partitions_owned("N-12-thread-before", client)
+        assert len(provider.calls) == 1
+        disable = time.monotonic()
 
-    proxies = [p for p, _ in topo.t().proxy_ports]
-    for proxy in proxies:
-        topo.restore_later(topo.EnableListener(proxy))
-        await topo.set_listener(proxy, False)
-    assert await topo.wait_for(lambda: not client.nodes()), (
-        f"Client kept nodes {topo.client_node_names(client)} with every listener disabled"
-    )
+        proxies = [p for p, _ in topo.t().proxy_ports]
+        for proxy in proxies:
+            topo.restore_later(topo.EnableListener(proxy))
+            await topo.set_listener(proxy, False)
+        assert await topo.wait_for(lambda: not client.nodes()), (
+            f"Client kept nodes {topo.client_node_names(client)} with every listener disabled"
+        )
+        assert await topo.wait_for(lambda: len(provider.calls) >= 2), (
+            "No urgent refresh while the client had zero nodes"
+        )
 
-    calls_before = len(provider.calls)
-    reenable = time.monotonic()
-    for proxy in proxies:
-        await topo.set_listener(proxy, True)
-    topo.restored(topo.EnableListener)
+        reenable = time.monotonic()
+        for proxy in proxies:
+            await topo.set_listener(proxy, True)
+        topo.restored(topo.EnableListener)
 
-    assert await topo.wait_for(lambda: bool(client.nodes()), poll_ms=5), "Client did not re-seed"
-    reseeded = time.monotonic()
-    elapsed = int((reseeded - reenable) * 1000)
-    budget = 2 * policy.tend_interval + policy.timeout
-    refreshes = provider.calls_between(reenable, reseeded)
-    print(
-        f"L2-N12-RESEED reenableToFirstNodeMs={elapsed} tendInterval={policy.tend_interval} "
-        f"connectTimeout={policy.timeout} budgetMs={budget} refreshesInWindow={refreshes} "
-        f"refreshCallsBeforeReenable={calls_before} refreshCalls={len(provider.calls)} "
-        f"refreshInterval={policy.discovery_refresh_interval} nodes={topo.client_node_names(client)}"
-    )
-    assert refreshes == 0
-    assert len(provider.calls) == 1
-    assert elapsed <= budget, f"Re-seeded {elapsed}ms after re-enable, budget {budget}ms"
+        assert await topo.wait_for(lambda: bool(client.nodes()), poll_ms=5), "Client did not re-seed"
+        reseeded = time.monotonic()
+        elapsed = int((reseeded - reenable) * 1000)
+        budget = 2 * policy.tend_interval + policy.timeout
+        urgent = provider.calls_between(disable, reseeded)
+        print(
+            f"L2-N12-THREAD-RESEED reenableToFirstNodeMs={elapsed} tendInterval={policy.tend_interval} "
+            f"connectTimeout={policy.timeout} budgetMs={budget} urgentRefreshesInOutage={urgent} "
+            f"refreshCalls={len(provider.calls)} refreshInterval={policy.discovery_refresh_interval} "
+            f"nodes={topo.client_node_names(client)}"
+        )
+        assert urgent == 1
+        assert elapsed <= budget, f"Re-seeded {elapsed}ms after re-enable, budget {budget}ms"
 
-    await topo.wait_nodes(client, names)
-    await topo.assert_all_partitions_owned("N-12-after", client)
-    await client.close()
+        await topo.wait_nodes(client, names)
+        await topo.assert_all_partitions_owned("N-12-thread-after", client)
+        assert len(provider.calls) == 2
+    finally:
+        provider.release.set()
+        await client.close()
