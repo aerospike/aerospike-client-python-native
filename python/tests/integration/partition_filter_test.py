@@ -17,6 +17,7 @@ import asyncio
 
 import pytest
 from aerospike_native import PartitionFilter, Key, QueryPolicy, Statement, PartitionStatus, Recordset, WritePolicy
+from aerospike_native.exceptions import ClientError
 
 from fixtures import TestFixtureInsertRecord
 
@@ -317,34 +318,39 @@ class TestQueryResume(TestFixtureInsertRecord):
         assert resumed == total
 
     async def test_query_resume_complete_consumption(self, client):
-        """Test resuming after fully consuming a recordset."""
+        """A cursor that read everything is done, and resuming it is refused.
+
+        Uses its own set so the record count stays under ``max_records`` and
+        the first page always finishes the query.
+        """
+        set_name = "pf_resume_done"
         wp = WritePolicy()
-        for i in range(1, 21):
-            key = Key("test", "test", i)
-            await client.put(key, {"bin": i}, policy=wp)
+        keys = [Key("test", set_name, i) for i in range(1, 21)]
+        try:
+            for i, key in enumerate(keys, start=1):
+                await client.put(key, {"bin": i}, policy=wp)
 
-        stmt = Statement("test", "test", None)
-        policy = QueryPolicy()
-        policy.max_records = 50
+            stmt = Statement("test", set_name, None)
+            policy = QueryPolicy()
+            policy.max_records = 50
 
-        pf = PartitionFilter.all()
-        records = await client.query(stmt, pf, policy=policy)
+            records = await client.query(stmt, PartitionFilter.all(), policy=policy)
+            first_count = 0
+            async for _ in records:
+                first_count += 1
+            assert first_count == len(keys)
 
-        first_count = 0
-        async for _ in records:
-            first_count += 1
+            updated_pf = await records.partition_filter()
+            assert updated_pf is not None
+            assert updated_pf.done()
 
-        updated_pf = await records.partition_filter()
-        assert updated_pf is not None
-
-        resumed_records = await client.query(stmt, updated_pf, policy=policy)
-        resumed_count = 0
-
-        async for _ in resumed_records:
-            resumed_count += 1
-
-        assert first_count > 0
-        assert resumed_count >= 0
+            # No partition is left to assign, so the resumed stream fails.
+            with pytest.raises(ClientError, match="No nodes were assigned"):
+                async for _ in await client.query(stmt, updated_pf, policy=policy):
+                    pass
+        finally:
+            for key in keys:
+                await client.delete(key, policy=wp)
 
     async def test_query_resume_multiple_times(self, client):
         """Test resuming a query multiple times."""
