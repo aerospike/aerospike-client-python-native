@@ -98,15 +98,10 @@ include:
     python-interpreter: python3.14
     maturin-target: ""
     manylinux: ""
-  # 3.15 rows build against the release candidate (ABI-frozen at rc1) so
-  # wheels are installable on day one of 3.15.0 final; switch the -dev
-  # spellings to plain "3.15"/"3.15t" once the final release is out.
-  # (The Linux manylinux-py315 cells build cp315/cp315t from the
-  # container's interpreters, so only macOS/Windows carry -dev rows.)
   - name: macos-x86_64-py315
     runs-on: macos-latest-large
     package-kind: wheel
-    python-version: "3.15-dev"
+    python-version: "3.15"
     python-interpreter: python3.15
     maturin-target: ""
     manylinux: ""
@@ -143,7 +138,7 @@ include:
     dev: true
     runs-on: macos-latest
     package-kind: wheel
-    python-version: "3.15-dev"
+    python-version: "3.15"
     python-interpreter: python3.15
     maturin-target: ""
     manylinux: ""
@@ -159,7 +154,7 @@ include:
     dev: true
     runs-on: macos-latest
     package-kind: wheel
-    python-version: "3.15t-dev"
+    python-version: "3.15t"
     python-interpreter: python3.15t
     maturin-target: ""
     manylinux: ""
@@ -199,9 +194,10 @@ include:
     maturin-target: ""
     manylinux: ""
   - name: windows-x64-py315
+    dev: true
     runs-on: windows-2022
     package-kind: wheel
-    python-version: "3.15-dev"
+    python-version: "3.15"
     python-interpreter: python
     maturin-target: ""
     manylinux: ""
