@@ -53,6 +53,8 @@ module-name = "aerospike_native._native"
 python-source = "python"
 # Source builds need the macOS no-strip setting too.
 include = [{ path = ".cargo/config.toml", format = "sdist" }]
+# Source builds use the installer's own compiler; Cargo.toml's rust-version sets the floor.
+exclude = [{ path = "rust-toolchain.toml", format = "sdist" }]
 
 [tool.ruff]
 # Matches PSDK so one lint dialect covers both repos.

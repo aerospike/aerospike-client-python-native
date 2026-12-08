@@ -1,0 +1,6 @@
+# The one Rust pin for CI, release wheels and local builds; workflows install it with a bare
+# `rustup toolchain install`. Bumping it moves the compiler every wheel is built with.
+[toolchain]
+channel = "1.90.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

@@ -71,19 +71,11 @@ jobs:
     steps:
       - uses: actions/checkout@v3
       - name: Setup Rust
-        uses: actions-rs/toolchain@v1
-        with:
-          toolchain: 1.90.0
-          components: rustfmt, clippy
+        run: rustup toolchain install
       - name: Setup Python for maturin
         uses: actions/setup-python@v6
         with:
           python-version: '3.13'
-      - name: Install specific Rust version
-        run: |
-          rustup install 1.90.0
-          rustup default 1.90.0
-          rustup show
       - name: Build wheels
         uses: PyO3/maturin-action@v1
         with:
@@ -176,10 +168,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Setup Rust
-        uses: actions-rs/toolchain@v1
-        with:
-          toolchain: 1.90.0
-          components: rustfmt, clippy
+        run: rustup toolchain install
       - name: Setup Python for maturin
         uses: actions/setup-python@v6
         with:
@@ -263,10 +252,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Setup Rust
-        uses: actions-rs/toolchain@v1
-        with:
-          toolchain: 1.90.0
-          components: rustfmt, clippy
+        run: rustup toolchain install
       # Restores ~/.cargo and the dependency half of target/ from the previous
       # run. Must come after the toolchain is installed -- the cache key
       # includes the rustc version.
@@ -529,10 +515,7 @@ jobs:
       # coverage comes from the Linux x86_64 / aarch64 jobs, which exercise the
       # same Rust/Python logic. See macos-arm below.
       - name: Setup Rust
-        uses: actions-rs/toolchain@v1
-        with:
-          toolchain: 1.90.0
-          components: rustfmt, clippy
+        run: rustup toolchain install
       # See the note on the windows job: one restore/save per job, caching
       # the dependency half of target/ plus build-script output.
       - name: Cache Rust dependencies
@@ -595,10 +578,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Setup Rust
-        uses: actions-rs/toolchain@v1
-        with:
-          toolchain: 1.90.0
-          components: rustfmt, clippy
+        run: rustup toolchain install
       # See the note on the windows job: one restore/save per job, caching
       # the dependency half of target/ plus build-script output.
       - name: Cache Rust dependencies
@@ -782,10 +762,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: 1.90.0
-          components: rustfmt, clippy
+        run: rustup toolchain install
       # See the note on the windows job: one restore/save per job, caches the
       # dependency half of target/ plus build-script output.
       # Shares macos-arm's entry: same runner and toolchain, so the ~220
@@ -823,10 +800,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Setup Rust
-        uses: actions-rs/toolchain@v1
-        with:
-          toolchain: 1.90.0
-          components: rustfmt, clippy
+        run: rustup toolchain install
       - name: Build sdist
         uses: PyO3/maturin-action@v1
         with:
@@ -863,13 +837,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Setup Rust
-        # `actions-rs/toolchain` is archived; use the maintained replacement
-        # for new jobs.  Existing jobs in this file still use the old action
-        # and should be migrated in a separate cleanup pass.
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: 1.90.0
-          components: rustfmt, clippy
+        run: rustup toolchain install
       - name: Setup free-threaded Python ${{ matrix.python }}
         uses: actions/setup-python@v6
         with:
@@ -948,11 +916,7 @@ jobs:
       - name: ruff
         run: ruff check python/
       - name: Setup Rust
-        uses: actions-rs/toolchain@v1
-        with:
-          toolchain: 1.90.0
-          override: true
-          components: clippy
+        run: rustup toolchain install
       - name: cargo clippy
         run: cargo clippy --locked --all-targets -- -D warnings
 
@@ -963,9 +927,7 @@ jobs:
     steps:
       - uses: actions/checkout@v3
       - name: Setup Rust
-        uses: actions-rs/toolchain@v1
-        with:
-          toolchain: 1.90.0
+        run: rustup toolchain install
       - name: Setup Python
         uses: actions/setup-python@v6
         with:
@@ -983,9 +945,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: 1.90.0
+        run: rustup toolchain install
       - name: Setup Python
         id: setup-python
         uses: actions/setup-python@v6
