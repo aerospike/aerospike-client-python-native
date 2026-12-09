@@ -956,3 +956,15 @@ jobs:
           # PyO3 otherwise links whichever interpreter it finds first.
           PYO3_PYTHON: ${{ steps.setup-python.outputs.python-path }}
         run: make test-rust
+
+  # The one check branch protection requires. Matrix check names change with
+  # every Python bump, and a required name that stops appearing blocks every PR.
+  all-checks:
+    name: All checks
+    if: always()
+    needs: [linux, linux-arm, windows, windows-integration, macos-x86, macos-arm, macos-arm-integration, macos-arm-freethreaded, sdist, linux-freethreaded, lint, stubs, rust-unit]
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Fail unless every job passed or was skipped
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
