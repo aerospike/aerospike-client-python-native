@@ -1501,7 +1501,7 @@ use crate::record::PythonValue;
 
     /// Narrows an ``int`` bitmask to the flag byte sent on the wire. A value
     /// outside 0-255 is refused: truncating it would send different flags.
-    fn flags_byte(i: i64) -> PyResult<u8> {
+    pub(crate) fn flags_byte(i: i64) -> PyResult<u8> {
         u8::try_from(i)
             .map_err(|_| PyValueError::new_err(format!("flags must be in 0-255, got {i}")))
     }

@@ -33,14 +33,21 @@ Surfaces covered:
   - MapPolicy.flags / MapPolicy.raw_flags (regression for lossy `flags`)
   - HLLPolicy(...) / .write_flags
   - ExpOperation.read / .write (flags kwarg)
+  - StringOperation and the FilterExpression string builders (flags,
+    write_flags and regex_flags), including the write-flag combinations
+    refused before sending
+  - CdtOperation / FilterExpression select and modify by path (flag)
 """
 
 import pytest
 from aerospike_native import (
     BitPolicy,
     BitWriteFlags,
+    CdtOperation,
+    CTX,
     ExpOperation,
     ExpReadFlags,
+    ExpType,
     ExpWriteFlags,
     FilterExpression as fe,
     HLLPolicy,
@@ -50,6 +57,11 @@ from aerospike_native import (
     ListWriteFlags,
     MapPolicy,
     MapWriteFlags,
+    ModifyFlags,
+    SelectFlags,
+    StringOperation,
+    StringRegexFlags,
+    StringWriteFlags,
 )
 
 
@@ -331,6 +343,153 @@ class TestExpOperationFlagInputs:
 
 
 # ---------------------------------------------------------------------------
+# StringOperation / FilterExpression string builders
+# ---------------------------------------------------------------------------
+
+class TestStringOpFlagInputs:
+    """Every string op accepts all four input modes for its write and regex
+    flags. No getter exposes the packed flags, so each form only has to build.
+    """
+
+    @pytest.mark.parametrize(
+        "flags",
+        [
+            6,  # UPDATE_ONLY | NO_FAIL
+            StringWriteFlags.NO_FAIL,
+            StringWriteFlags.UPDATE_ONLY | StringWriteFlags.NO_FAIL,
+            int(StringWriteFlags.UPDATE_ONLY) | int(StringWriteFlags.NO_FAIL),
+        ],
+        ids=["int", "enum", "enum_or_enum", "int_cast_or"],
+    )
+    @pytest.mark.parametrize(
+        "build",
+        [
+            lambda f: StringOperation.append("s", "x", flags=f),
+            lambda f: StringOperation.regex_replace("s", "a", "b", write_flags=f),
+            lambda f: fe.string_append(f, fe.string_val("x"), fe.string_bin("s")),
+        ],
+        ids=["op_append", "op_regex_replace", "exp_append"],
+    )
+    def test_write_flags(self, build, flags):
+        assert build(flags) is not None
+
+    @pytest.mark.parametrize(
+        "flags",
+        [
+            17,  # CASE_INSENSITIVE | GLOBAL
+            StringRegexFlags.GLOBAL,
+            StringRegexFlags.CASE_INSENSITIVE | StringRegexFlags.GLOBAL,
+            int(StringRegexFlags.CASE_INSENSITIVE) | int(StringRegexFlags.GLOBAL),
+        ],
+        ids=["int", "enum", "enum_or_enum", "int_cast_or"],
+    )
+    @pytest.mark.parametrize(
+        "build",
+        [
+            lambda f: StringOperation.regex_compare("s", "a", f),
+            lambda f: StringOperation.regex_replace("s", "a", "b", f),
+            lambda f: fe.string_regex_compare_with_flags(fe.string_val("a"), f, fe.string_bin("s")),
+            lambda f: fe.string_regex_replace(fe.string_val("a"), fe.string_val("b"), f, fe.string_bin("s")),
+        ],
+        ids=["op_regex_compare", "op_regex_replace", "exp_regex_compare", "exp_regex_replace"],
+    )
+    def test_regex_flags(self, build, flags):
+        assert build(flags) is not None
+
+    def test_flags_default_to_none_set(self):
+        assert StringOperation.append("s", "x") is not None
+        assert StringOperation.regex_compare("s", "a") is not None
+
+
+class TestStringWriteFlagRules:
+    """Write flags the server would reject with a parameter error are refused
+    when the op or expression is built.
+    """
+
+    CREATE_ONLY = StringWriteFlags.CREATE_ONLY
+
+    @pytest.mark.parametrize(
+        "build",
+        [
+            lambda f: StringOperation.insert("s", 0, "x", flags=f),
+            lambda f: fe.string_insert(f, fe.int_val(0), fe.string_val("x"), fe.string_bin("s")),
+        ],
+        ids=["op", "exp"],
+    )
+    def test_undefined_bit_is_refused(self, build):
+        with pytest.raises(ValueError, match="invalid string write flags 8"):
+            build(8)
+
+    @pytest.mark.parametrize(
+        "build",
+        [
+            lambda f: StringOperation.insert("s", 0, "x", flags=f),
+            lambda f: fe.string_insert(f, fe.int_val(0), fe.string_val("x"), fe.string_bin("s")),
+        ],
+        ids=["op", "exp"],
+    )
+    def test_create_only_with_update_only_is_refused(self, build):
+        with pytest.raises(ValueError, match="mutually exclusive"):
+            build(self.CREATE_ONLY | StringWriteFlags.UPDATE_ONLY)
+
+    @pytest.mark.parametrize(
+        "build",
+        [
+            lambda f: StringOperation.upper("s", flags=f),
+            lambda f: StringOperation.snip("s", 0, 1, flags=f),
+            lambda f: StringOperation.regex_replace("s", "a", "b", write_flags=f),
+            lambda f: fe.string_upper(f, fe.string_bin("s")),
+            lambda f: fe.string_replace(f, fe.string_val("a"), fe.string_val("b"), fe.string_bin("s")),
+        ],
+        ids=["op_upper", "op_snip", "op_regex_replace", "exp_upper", "exp_replace"],
+    )
+    def test_create_only_on_an_op_that_cannot_create_is_refused(self, build):
+        with pytest.raises(ValueError, match="cannot create a bin"):
+            build(self.CREATE_ONLY)
+
+    def test_create_only_with_a_ctx_path_is_refused(self):
+        with pytest.raises(ValueError, match="CTX path"):
+            StringOperation.append("lst", "x", flags=self.CREATE_ONLY, ctx=[CTX.list_index(0)])
+
+    def test_valid_combinations_build(self):
+        assert StringOperation.append("s", "x", flags=self.CREATE_ONLY | StringWriteFlags.NO_FAIL)
+        assert StringOperation.append("s", "x", flags=self.CREATE_ONLY, ctx=[])
+        assert StringOperation.upper("s", flags=StringWriteFlags.UPDATE_ONLY, ctx=[CTX.list_index(0)])
+        assert fe.string_pad_start(self.CREATE_ONLY, fe.int_val(4), fe.string_val("0"), fe.string_bin("s"))
+
+
+# ---------------------------------------------------------------------------
+# CDT path select / modify flags
+# ---------------------------------------------------------------------------
+
+class TestPathFlags:
+    """A negative path flag, or one carrying the internal apply bit, is refused
+    by the select and modify builders alike.
+    """
+
+    @pytest.mark.parametrize("flag", [-1, 4, SelectFlags.VALUE | 4])
+    @pytest.mark.parametrize(
+        "build",
+        [
+            lambda f: CdtOperation.select_by_path("m", f, [CTX.all_children()]),
+            lambda f: CdtOperation.modify_by_path("m", f, fe.int_val(1), [CTX.all_children()]),
+            lambda f: fe.exp_select_by_path(ExpType.LIST, f, fe.map_bin("m"), [CTX.all_children()]),
+            lambda f: fe.exp_modify_by_path(
+                ExpType.MAP, f, fe.map_bin("m"), fe.int_val(1), [CTX.all_children()]),
+        ],
+        ids=["op_select", "op_modify", "exp_select", "exp_modify"],
+    )
+    def test_refused(self, build, flag):
+        with pytest.raises(ValueError, match=f"flag {flag}"):
+            build(flag)
+
+    def test_defined_flags_build(self):
+        ctx = [CTX.all_children()]
+        assert CdtOperation.select_by_path("m", SelectFlags.MAP_KEY_VALUE | SelectFlags.NO_FAIL, ctx)
+        assert CdtOperation.modify_by_path("m", ModifyFlags.NO_FAIL, fe.int_val(1), ctx)
+
+
+# ---------------------------------------------------------------------------
 # Bitwise operators on flag enums (the IntEnum stub contract)
 # ---------------------------------------------------------------------------
 
@@ -348,6 +507,8 @@ class TestBitwiseOperators:
             (HLLWriteFlags.CREATE_ONLY, HLLWriteFlags.NO_FAIL, 1, 4),
             (ExpWriteFlags.CREATE_ONLY, ExpWriteFlags.POLICY_NO_FAIL, 1, 8),
             (ExpReadFlags.DEFAULT, ExpReadFlags.EVAL_NO_FAIL, 0, 16),
+            (StringWriteFlags.CREATE_ONLY, StringWriteFlags.NO_FAIL, 1, 4),
+            (StringRegexFlags.CASE_INSENSITIVE, StringRegexFlags.GLOBAL, 1, 16),
         ],
     )
     def test_or_and_xor_invert_enum_enum(self, a, b, a_val, b_val):
@@ -364,6 +525,8 @@ class TestBitwiseOperators:
             (HLLWriteFlags.CREATE_ONLY, 1, 0xFF),
             (ExpWriteFlags.CREATE_ONLY, 1, 0xFF),
             (ExpReadFlags.EVAL_NO_FAIL, 16, 0xFF),
+            (StringWriteFlags.CREATE_ONLY, 1, 0xFF),
+            (StringRegexFlags.GLOBAL, 16, 0xFF),
         ],
     )
     def test_enum_int_bidirectional(self, flag, val, bit):
@@ -383,6 +546,8 @@ class TestBitwiseOperators:
             (HLLWriteFlags.CREATE_ONLY, 1),
             (ExpWriteFlags.CREATE_ONLY, 1),
             (ExpReadFlags.EVAL_NO_FAIL, 16),
+            (StringWriteFlags.CREATE_ONLY, 1),
+            (StringRegexFlags.GLOBAL, 16),
         ],
     )
     def test_invert_returns_masked_complement(self, flag, val):
@@ -412,8 +577,20 @@ class TestOutOfRangeFlags:
             lambda f: HllOperation.init("hll", 8, flags=f),
             lambda f: HllOperation.add("hll", ["a"], 8, flags=f),
             lambda f: HllOperation.set_union("hll", [], flags=f),
+            lambda f: StringOperation.append("s", "x", flags=f),
+            lambda f: StringOperation.regex_compare("s", "a", f),
+            lambda f: StringOperation.regex_replace("s", "a", "b", write_flags=f),
+            lambda f: fe.string_append(f, fe.string_val("x"), fe.string_bin("s")),
+            lambda f: fe.string_regex_compare_with_flags(fe.string_val("a"), f, fe.string_bin("s")),
+            lambda f: StringWriteFlags.NO_FAIL | f,
+            lambda f: StringRegexFlags.GLOBAL | f,
         ],
-        ids=["bit", "list", "map", "hll", "hll_init", "hll_add", "hll_set_union"],
+        ids=[
+            "bit", "list", "map", "hll", "hll_init", "hll_add", "hll_set_union",
+            "string_append", "string_regex_compare", "string_regex_replace",
+            "exp_string_append", "exp_string_regex_compare",
+            "string_write_flags_or", "string_regex_flags_or",
+        ],
     )
     def test_constructor_rejects(self, build, raw):
         with pytest.raises(ValueError, match="0-255"):
@@ -438,3 +615,5 @@ class TestOutOfRangeFlags:
         # 257 truncated to a byte is 1, which used to compare equal.
         assert ListWriteFlags.ADD_UNIQUE != 257
         assert HLLWriteFlags.CREATE_ONLY != 257
+        assert StringWriteFlags.CREATE_ONLY != 257
+        assert StringRegexFlags.CASE_INSENSITIVE != 257

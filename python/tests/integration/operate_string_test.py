@@ -515,8 +515,7 @@ class TestStringModifies:
 
     async def test_regex_replace_write_flags_reach_the_wire(self, string_client_820):
         """``write_flags`` fills the trailing policy slot: ``UPDATE_ONLY`` skips a
-        missing bin, applies to a live one, and ``CREATE_ONLY`` is rejected
-        because a regex replace cannot create."""
+        missing bin and applies to a live one."""
         key = _key("regex_replace_wflags")
         await string_client_820.delete(key, policy=WritePolicy())
         await _put_str(string_client_820, key, "other", "keep")
@@ -535,15 +534,6 @@ class TestStringModifies:
                 "s", "ab", "Z", int(StringRegexFlags.GLOBAL),
                 write_flags=int(StringWriteFlags.UPDATE_ONLY))],
         )
-        assert await _read_str(string_client_820, key, "s") == "Z Z"
-
-        with pytest.raises(ServerError) as exc_info:
-            await string_client_820.operate(
-                key,
-                [StringOperation.regex_replace(
-                    "s", "Z", "a", write_flags=int(StringWriteFlags.CREATE_ONLY))],
-            )
-        assert exc_info.value.result_code == ResultCode.PARAMETER_ERROR
         assert await _read_str(string_client_820, key, "s") == "Z Z"
 
 
@@ -825,43 +815,6 @@ class TestCreateUpdateOnlyFlags:
             [StringOperation.insert("s", 0, "x", flags=int(StringWriteFlags.UPDATE_ONLY))],
         )
         assert await _read_str(string_client_820, key, "s") == "xlive"
-
-    async def test_create_only_and_update_only_together_is_a_parameter_error(self, string_client_820):
-        key = _key("flags_exclusive")
-        await _put_str(string_client_820, key, "s", "live")
-        with pytest.raises(ServerError) as exc_info:
-            await string_client_820.operate(
-                key,
-                [StringOperation.insert(
-                    "s", 0, "x",
-                    flags=StringWriteFlags.CREATE_ONLY | StringWriteFlags.UPDATE_ONLY,
-                )],
-            )
-        assert exc_info.value.result_code == ResultCode.PARAMETER_ERROR
-
-    async def test_create_only_on_a_non_additive_op_is_a_parameter_error(self, string_client_820):
-        key = _key("create_only_bad_op")
-        await _put_str(string_client_820, key, "s", "live")
-        with pytest.raises(ServerError) as exc_info:
-            await string_client_820.operate(
-                key,
-                [StringOperation.upper("s", flags=int(StringWriteFlags.CREATE_ONLY))],
-            )
-        assert exc_info.value.result_code == ResultCode.PARAMETER_ERROR
-
-    async def test_create_only_with_a_ctx_path_is_a_parameter_error(self, string_client_820):
-        key = _key("create_only_ctx")
-        await string_client_820.put(key, {"lst": ["a", "b"]}, policy=WritePolicy())
-        with pytest.raises(ServerError) as exc_info:
-            await string_client_820.operate(
-                key,
-                [StringOperation.insert(
-                    "lst", 0, "x",
-                    flags=int(StringWriteFlags.CREATE_ONLY),
-                    ctx=[CTX.list_index(1)],
-                )],
-            )
-        assert exc_info.value.result_code == ResultCode.PARAMETER_ERROR
 
     async def test_no_fail_decides_outcome_on_unreachable_ctx_path(self, string_client_820):
         """An out-of-range CTX path is an in-op execution failure, so NO_FAIL

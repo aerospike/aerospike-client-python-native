@@ -26,7 +26,7 @@ use crate::cdt::*;
 use crate::enums::Order;
 use crate::errors::RustClientError;
 use crate::record::{PythonValue, Vector};
-use crate::string_ops::StringNumericType;
+use crate::string_ops::{StringNumericType, StringRegexFlagsArg, StringWriteFlagsArg};
 
     ////////////////////////////////////////////////////////////////////////////////////////////
     //
@@ -3424,16 +3424,17 @@ use crate::string_ops::StringNumericType;
             flag: i64,
             bin_exp: FilterExpression,
             ctx: Vec<CTX>,
-        ) -> Self {
+        ) -> PyResult<Self> {
+            let flag = crate::enums::check_path_flag("select", flag)?;
             let core_ctx = crate::cdt::ctx_to_vec(&ctx);
-            FilterExpression {
+            Ok(FilterExpression {
                 _as: aerospike_core::expressions::exp_select_by_path(
                     (&return_type).into(),
                     aerospike_core::operations::path::SelectFlag::from_bits(flag),
                     bin_exp._as,
                     &core_ctx,
                 ),
-            }
+            })
         }
 
         /// Modify a CDT bin expression using a path context. The ``flag`` is
@@ -3447,9 +3448,10 @@ use crate::string_ops::StringNumericType;
             bin_exp: FilterExpression,
             modify_exp: FilterExpression,
             ctx: Vec<CTX>,
-        ) -> Self {
+        ) -> PyResult<Self> {
+            let flag = crate::enums::check_path_flag("modify", flag)?;
             let core_ctx = crate::cdt::ctx_to_vec(&ctx);
-            FilterExpression {
+            Ok(FilterExpression {
                 _as: aerospike_core::expressions::exp_modify_by_path(
                     (&return_type).into(),
                     aerospike_core::operations::path::ModifyFlag::from_bits(flag),
@@ -3457,7 +3459,7 @@ use crate::string_ops::StringNumericType;
                     modify_exp._as,
                     &core_ctx,
                 ),
-            }
+            })
         }
 
         /// Convenience wrapper: select the *values* at every path-resolved
@@ -3795,75 +3797,81 @@ use crate::string_ops::StringNumericType;
         #[staticmethod]
         /// Returns BOOL — `src` matches ICU regex `pattern` with the given
         /// `regex_flags` (OR-combined `StringRegexFlags` bitmask).
-        pub fn string_regex_compare_with_flags(pattern: FilterExpression, regex_flags: u8, src: FilterExpression) -> Self {
+        pub fn string_regex_compare_with_flags(pattern: FilterExpression, regex_flags: StringRegexFlagsArg, src: FilterExpression) -> Self {
             use aerospike_core::expressions::string as str_exp;
             use aerospike_core::operations::string::StringRegexFlags as CoreSRF;
             FilterExpression {
-                _as: str_exp::regex_compare_with_flags(src._as, pattern._as, CoreSRF::from_bits(regex_flags as i64)),
+                _as: str_exp::regex_compare_with_flags(src._as, pattern._as, CoreSRF::from_bits(regex_flags.0 as i64)),
             }
         }
 
         // ---- Modify expressions (return modified string VALUE; do not persist) ----
         //
-        // Each takes a u8 `flags` (StringWriteFlags bitmask) wrapped into a
-        // rust-core StringPolicy inline. Cost: one stack StringPolicy +
+        // Each takes `flags` (a StringWriteFlags member or int bitmask) wrapped
+        // into a rust-core StringPolicy inline. Cost: one stack StringPolicy +
         // one stack StringWriteFlags per call — zero heap.
 
         #[staticmethod]
         /// Returns STRING — `src` with `value` spliced in at codepoint `index`.
-        pub fn string_insert(flags: u8, index: FilterExpression, value: FilterExpression, src: FilterExpression) -> Self {
+        pub fn string_insert(flags: StringWriteFlagsArg, index: FilterExpression, value: FilterExpression, src: FilterExpression) -> PyResult<Self> {
             use aerospike_core::expressions::string as str_exp;
             use aerospike_core::operations::string::{StringPolicy, StringWriteFlags as CoreSWF};
+            let flags = flags.for_additive_op("string_insert", None)?;
             let policy = StringPolicy::new(CoreSWF::from_bits(flags as i64));
-            FilterExpression { _as: str_exp::insert(&policy, src._as, index._as, value._as) }
+            Ok(FilterExpression { _as: str_exp::insert(&policy, src._as, index._as, value._as) })
         }
 
         #[staticmethod]
         /// Returns STRING — `src` with codepoints starting at `index` overwritten by `value`.
-        pub fn string_overwrite(flags: u8, index: FilterExpression, value: FilterExpression, src: FilterExpression) -> Self {
+        pub fn string_overwrite(flags: StringWriteFlagsArg, index: FilterExpression, value: FilterExpression, src: FilterExpression) -> PyResult<Self> {
             use aerospike_core::expressions::string as str_exp;
             use aerospike_core::operations::string::{StringPolicy, StringWriteFlags as CoreSWF};
+            let flags = flags.for_additive_op("string_overwrite", None)?;
             let policy = StringPolicy::new(CoreSWF::from_bits(flags as i64));
-            FilterExpression { _as: str_exp::overwrite(&policy, src._as, index._as, value._as) }
+            Ok(FilterExpression { _as: str_exp::overwrite(&policy, src._as, index._as, value._as) })
         }
 
         #[staticmethod]
         /// Returns STRING — `src` concatenated with the LIST-yielding `values` expression.
         /// Per spec §3.7 the expression-path `concat` always takes a list source;
         /// single-string callers must wrap via ``FilterExpression.list_val([s])``.
-        pub fn string_concat(flags: u8, values: FilterExpression, src: FilterExpression) -> Self {
+        pub fn string_concat(flags: StringWriteFlagsArg, values: FilterExpression, src: FilterExpression) -> PyResult<Self> {
             use aerospike_core::expressions::string as str_exp;
             use aerospike_core::operations::string::{StringPolicy, StringWriteFlags as CoreSWF};
+            let flags = flags.for_additive_op("string_concat", None)?;
             let policy = StringPolicy::new(CoreSWF::from_bits(flags as i64));
-            FilterExpression { _as: str_exp::concat(&policy, src._as, values._as) }
+            Ok(FilterExpression { _as: str_exp::concat(&policy, src._as, values._as) })
         }
 
         #[staticmethod]
         /// Returns STRING — `src` with `value` joined onto its end.
-        pub fn string_append(flags: u8, value: FilterExpression, src: FilterExpression) -> Self {
+        pub fn string_append(flags: StringWriteFlagsArg, value: FilterExpression, src: FilterExpression) -> PyResult<Self> {
             use aerospike_core::expressions::string as str_exp;
             use aerospike_core::operations::string::{StringPolicy, StringWriteFlags as CoreSWF};
+            let flags = flags.for_additive_op("string_append", None)?;
             let policy = StringPolicy::new(CoreSWF::from_bits(flags as i64));
-            FilterExpression { _as: str_exp::append(&policy, src._as, value._as) }
+            Ok(FilterExpression { _as: str_exp::append(&policy, src._as, value._as) })
         }
 
         #[staticmethod]
         /// Returns STRING — `src` with `value` joined onto its front.
-        pub fn string_prepend(flags: u8, value: FilterExpression, src: FilterExpression) -> Self {
+        pub fn string_prepend(flags: StringWriteFlagsArg, value: FilterExpression, src: FilterExpression) -> PyResult<Self> {
             use aerospike_core::expressions::string as str_exp;
             use aerospike_core::operations::string::{StringPolicy, StringWriteFlags as CoreSWF};
+            let flags = flags.for_additive_op("string_prepend", None)?;
             let policy = StringPolicy::new(CoreSWF::from_bits(flags as i64));
-            FilterExpression { _as: str_exp::prepend(&policy, src._as, value._as) }
+            Ok(FilterExpression { _as: str_exp::prepend(&policy, src._as, value._as) })
         }
 
         #[staticmethod]
         /// Returns STRING — `src` with the half-open codepoint range ``[start, end)`` removed.
         /// Use ``string_snip_from`` to snip from `start` through the end.
-        pub fn string_snip(flags: u8, start: FilterExpression, end: FilterExpression, src: FilterExpression) -> Self {
+        pub fn string_snip(flags: StringWriteFlagsArg, start: FilterExpression, end: FilterExpression, src: FilterExpression) -> PyResult<Self> {
             use aerospike_core::expressions::string as str_exp;
             use aerospike_core::operations::string::{StringPolicy, StringWriteFlags as CoreSWF};
+            let flags = flags.for_modify_op("string_snip", None)?;
             let policy = StringPolicy::new(CoreSWF::from_bits(flags as i64));
-            FilterExpression { _as: str_exp::snip(&policy, src._as, start._as, end._as) }
+            Ok(FilterExpression { _as: str_exp::snip(&policy, src._as, start._as, end._as) })
         }
 
         #[staticmethod]
@@ -3880,103 +3888,115 @@ use crate::string_ops::StringNumericType;
 
         #[staticmethod]
         /// Returns STRING — `src` with the first occurrence of `needle` replaced by `replacement`.
-        pub fn string_replace(flags: u8, needle: FilterExpression, replacement: FilterExpression, src: FilterExpression) -> Self {
+        pub fn string_replace(flags: StringWriteFlagsArg, needle: FilterExpression, replacement: FilterExpression, src: FilterExpression) -> PyResult<Self> {
             use aerospike_core::expressions::string as str_exp;
             use aerospike_core::operations::string::{StringPolicy, StringWriteFlags as CoreSWF};
+            let flags = flags.for_modify_op("string_replace", None)?;
             let policy = StringPolicy::new(CoreSWF::from_bits(flags as i64));
-            FilterExpression { _as: str_exp::replace(&policy, src._as, needle._as, replacement._as) }
+            Ok(FilterExpression { _as: str_exp::replace(&policy, src._as, needle._as, replacement._as) })
         }
 
         #[staticmethod]
         /// Returns STRING — `src` with every occurrence of `needle` replaced by `replacement`.
-        pub fn string_replace_all(flags: u8, needle: FilterExpression, replacement: FilterExpression, src: FilterExpression) -> Self {
+        pub fn string_replace_all(flags: StringWriteFlagsArg, needle: FilterExpression, replacement: FilterExpression, src: FilterExpression) -> PyResult<Self> {
             use aerospike_core::expressions::string as str_exp;
             use aerospike_core::operations::string::{StringPolicy, StringWriteFlags as CoreSWF};
+            let flags = flags.for_modify_op("string_replace_all", None)?;
             let policy = StringPolicy::new(CoreSWF::from_bits(flags as i64));
-            FilterExpression { _as: str_exp::replace_all(&policy, src._as, needle._as, replacement._as) }
+            Ok(FilterExpression { _as: str_exp::replace_all(&policy, src._as, needle._as, replacement._as) })
         }
 
         #[staticmethod]
         /// Returns STRING — `src` uppercased.
-        pub fn string_upper(flags: u8, src: FilterExpression) -> Self {
+        pub fn string_upper(flags: StringWriteFlagsArg, src: FilterExpression) -> PyResult<Self> {
             use aerospike_core::expressions::string as str_exp;
             use aerospike_core::operations::string::{StringPolicy, StringWriteFlags as CoreSWF};
-            FilterExpression { _as: str_exp::upper(&StringPolicy::new(CoreSWF::from_bits(flags as i64)), src._as) }
+            let flags = flags.for_modify_op("string_upper", None)?;
+            Ok(FilterExpression { _as: str_exp::upper(&StringPolicy::new(CoreSWF::from_bits(flags as i64)), src._as) })
         }
 
         #[staticmethod]
         /// Returns STRING — `src` lowercased.
-        pub fn string_lower(flags: u8, src: FilterExpression) -> Self {
+        pub fn string_lower(flags: StringWriteFlagsArg, src: FilterExpression) -> PyResult<Self> {
             use aerospike_core::expressions::string as str_exp;
             use aerospike_core::operations::string::{StringPolicy, StringWriteFlags as CoreSWF};
-            FilterExpression { _as: str_exp::lower(&StringPolicy::new(CoreSWF::from_bits(flags as i64)), src._as) }
+            let flags = flags.for_modify_op("string_lower", None)?;
+            Ok(FilterExpression { _as: str_exp::lower(&StringPolicy::new(CoreSWF::from_bits(flags as i64)), src._as) })
         }
 
         #[staticmethod]
         /// Returns STRING — `src` with locale-independent case fold applied.
-        pub fn string_case_fold(flags: u8, src: FilterExpression) -> Self {
+        pub fn string_case_fold(flags: StringWriteFlagsArg, src: FilterExpression) -> PyResult<Self> {
             use aerospike_core::expressions::string as str_exp;
             use aerospike_core::operations::string::{StringPolicy, StringWriteFlags as CoreSWF};
-            FilterExpression { _as: str_exp::case_fold(&StringPolicy::new(CoreSWF::from_bits(flags as i64)), src._as) }
+            let flags = flags.for_modify_op("string_case_fold", None)?;
+            Ok(FilterExpression { _as: str_exp::case_fold(&StringPolicy::new(CoreSWF::from_bits(flags as i64)), src._as) })
         }
 
         #[staticmethod]
         /// Returns STRING — `src` normalized to Unicode NFC form.
-        pub fn string_normalize_nfc(flags: u8, src: FilterExpression) -> Self {
+        pub fn string_normalize_nfc(flags: StringWriteFlagsArg, src: FilterExpression) -> PyResult<Self> {
             use aerospike_core::expressions::string as str_exp;
             use aerospike_core::operations::string::{StringPolicy, StringWriteFlags as CoreSWF};
-            FilterExpression { _as: str_exp::normalize_nfc(&StringPolicy::new(CoreSWF::from_bits(flags as i64)), src._as) }
+            let flags = flags.for_modify_op("string_normalize_nfc", None)?;
+            Ok(FilterExpression { _as: str_exp::normalize_nfc(&StringPolicy::new(CoreSWF::from_bits(flags as i64)), src._as) })
         }
 
         #[staticmethod]
         /// Returns STRING — `src` with whitespace stripped from the start.
-        pub fn string_trim_start(flags: u8, src: FilterExpression) -> Self {
+        pub fn string_trim_start(flags: StringWriteFlagsArg, src: FilterExpression) -> PyResult<Self> {
             use aerospike_core::expressions::string as str_exp;
             use aerospike_core::operations::string::{StringPolicy, StringWriteFlags as CoreSWF};
-            FilterExpression { _as: str_exp::trim_start(&StringPolicy::new(CoreSWF::from_bits(flags as i64)), src._as) }
+            let flags = flags.for_modify_op("string_trim_start", None)?;
+            Ok(FilterExpression { _as: str_exp::trim_start(&StringPolicy::new(CoreSWF::from_bits(flags as i64)), src._as) })
         }
 
         #[staticmethod]
         /// Returns STRING — `src` with whitespace stripped from the end.
-        pub fn string_trim_end(flags: u8, src: FilterExpression) -> Self {
+        pub fn string_trim_end(flags: StringWriteFlagsArg, src: FilterExpression) -> PyResult<Self> {
             use aerospike_core::expressions::string as str_exp;
             use aerospike_core::operations::string::{StringPolicy, StringWriteFlags as CoreSWF};
-            FilterExpression { _as: str_exp::trim_end(&StringPolicy::new(CoreSWF::from_bits(flags as i64)), src._as) }
+            let flags = flags.for_modify_op("string_trim_end", None)?;
+            Ok(FilterExpression { _as: str_exp::trim_end(&StringPolicy::new(CoreSWF::from_bits(flags as i64)), src._as) })
         }
 
         #[staticmethod]
         /// Returns STRING — `src` with whitespace stripped from both ends.
-        pub fn string_trim(flags: u8, src: FilterExpression) -> Self {
+        pub fn string_trim(flags: StringWriteFlagsArg, src: FilterExpression) -> PyResult<Self> {
             use aerospike_core::expressions::string as str_exp;
             use aerospike_core::operations::string::{StringPolicy, StringWriteFlags as CoreSWF};
-            FilterExpression { _as: str_exp::trim(&StringPolicy::new(CoreSWF::from_bits(flags as i64)), src._as) }
+            let flags = flags.for_modify_op("string_trim", None)?;
+            Ok(FilterExpression { _as: str_exp::trim(&StringPolicy::new(CoreSWF::from_bits(flags as i64)), src._as) })
         }
 
         #[staticmethod]
         /// Returns STRING — `src` left-padded with `pad_string` to `target_length` codepoints.
-        pub fn string_pad_start(flags: u8, target_length: FilterExpression, pad_string: FilterExpression, src: FilterExpression) -> Self {
+        pub fn string_pad_start(flags: StringWriteFlagsArg, target_length: FilterExpression, pad_string: FilterExpression, src: FilterExpression) -> PyResult<Self> {
             use aerospike_core::expressions::string as str_exp;
             use aerospike_core::operations::string::{StringPolicy, StringWriteFlags as CoreSWF};
+            let flags = flags.for_additive_op("string_pad_start", None)?;
             let policy = StringPolicy::new(CoreSWF::from_bits(flags as i64));
-            FilterExpression { _as: str_exp::pad_start(&policy, src._as, target_length._as, pad_string._as) }
+            Ok(FilterExpression { _as: str_exp::pad_start(&policy, src._as, target_length._as, pad_string._as) })
         }
 
         #[staticmethod]
         /// Returns STRING — `src` right-padded with `pad_string` to `target_length` codepoints.
-        pub fn string_pad_end(flags: u8, target_length: FilterExpression, pad_string: FilterExpression, src: FilterExpression) -> Self {
+        pub fn string_pad_end(flags: StringWriteFlagsArg, target_length: FilterExpression, pad_string: FilterExpression, src: FilterExpression) -> PyResult<Self> {
             use aerospike_core::expressions::string as str_exp;
             use aerospike_core::operations::string::{StringPolicy, StringWriteFlags as CoreSWF};
+            let flags = flags.for_additive_op("string_pad_end", None)?;
             let policy = StringPolicy::new(CoreSWF::from_bits(flags as i64));
-            FilterExpression { _as: str_exp::pad_end(&policy, src._as, target_length._as, pad_string._as) }
+            Ok(FilterExpression { _as: str_exp::pad_end(&policy, src._as, target_length._as, pad_string._as) })
         }
 
         #[staticmethod]
         /// Returns STRING — `src` contents repeated `count` times.
-        pub fn string_repeat(flags: u8, count: FilterExpression, src: FilterExpression) -> Self {
+        pub fn string_repeat(flags: StringWriteFlagsArg, count: FilterExpression, src: FilterExpression) -> PyResult<Self> {
             use aerospike_core::expressions::string as str_exp;
             use aerospike_core::operations::string::{StringPolicy, StringWriteFlags as CoreSWF};
+            let flags = flags.for_additive_op("string_repeat", None)?;
             let policy = StringPolicy::new(CoreSWF::from_bits(flags as i64));
-            FilterExpression { _as: str_exp::repeat(&policy, src._as, count._as) }
+            Ok(FilterExpression { _as: str_exp::repeat(&policy, src._as, count._as) })
         }
 
         #[staticmethod]
@@ -3987,12 +4007,12 @@ use crate::string_ops::StringNumericType;
         /// wire payload has no write-flags slot (the server rejects messages
         /// that pack one). PNC passes the default policy and surfaces only
         /// `regex_flags` here.
-        pub fn string_regex_replace(pattern: FilterExpression, replacement: FilterExpression, regex_flags: u8, src: FilterExpression) -> Self {
+        pub fn string_regex_replace(pattern: FilterExpression, replacement: FilterExpression, regex_flags: StringRegexFlagsArg, src: FilterExpression) -> Self {
             use aerospike_core::expressions::string as str_exp;
             use aerospike_core::operations::string::{StringPolicy, StringRegexFlags as CoreSRF};
             let policy = StringPolicy::default();
             FilterExpression {
-                _as: str_exp::regex_replace(&policy, src._as, pattern._as, replacement._as, CoreSRF::from_bits(regex_flags as i64)),
+                _as: str_exp::regex_replace(&policy, src._as, pattern._as, replacement._as, CoreSRF::from_bits(regex_flags.0 as i64)),
             }
         }
 

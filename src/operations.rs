@@ -2003,10 +2003,11 @@ use crate::string_ops::{StringNumericType, StringOperation};
             bin_name: String,
             flag: i64,
             ctx: Vec<CTX>,
-        ) -> Self {
-            CdtOperation {
+        ) -> PyResult<Self> {
+            let flag = crate::enums::check_path_flag("select", flag)?;
+            Ok(CdtOperation {
                 op: OperationType::CdtSelectByPath(bin_name, flag, ctx),
-            }
+            })
         }
 
         /// Create a CDT path modify operation.
@@ -2042,10 +2043,11 @@ use crate::string_ops::{StringNumericType, StringOperation};
             flag: i64,
             exp: FilterExpression,
             ctx: Vec<CTX>,
-        ) -> Self {
-            CdtOperation {
+        ) -> PyResult<Self> {
+            let flag = crate::enums::check_path_flag("modify", flag)?;
+            Ok(CdtOperation {
                 op: OperationType::CdtModifyByPath(bin_name, flag, exp, ctx),
-            }
+            })
         }
 
         // ===== Convenience builders on top of select_by_path / modify_by_path =====
