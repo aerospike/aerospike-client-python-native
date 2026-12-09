@@ -13,7 +13,7 @@
 // License for the specific language governing permissions and limitations under
 // the License.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
@@ -825,15 +825,13 @@ use crate::string_ops::StringNumericType;
 
         #[staticmethod]
         /// Create Map bin value.
-        /// Converts HashMap to BTreeMap (OrderedMap) for exact byte-level matching.
-        /// map_val accepts both HashMap and BTreeMap (OrderedMap) via the MapLike trait.
-        /// We use BTreeMap to ensure deterministic key ordering for serialization matching.
+        ///
+        /// A ``dict`` is an unordered map and a ``SortedMap`` a key-ordered one,
+        /// the same as ``put()`` stores each, so writing the value through an
+        /// expression keeps its order. Whole-map comparisons match across the
+        /// two kinds.
         pub fn map_val(val: PythonValue) -> Self {
             match val {
-                // Declared key-ordered: pack with the K-ordered flag, which is
-                // what a bin written from a SortedMap carries. Whole-map
-                // comparison currently requires both operands to be K-ordered;
-                // the unordered case is blocked on SERVER-94.
                 PythonValue::SortedMap(pairs) => {
                     let mut btree: BTreeMap<aerospike_core::Value, aerospike_core::Value> =
                         BTreeMap::new();
@@ -847,18 +845,15 @@ use crate::string_ops::StringNumericType;
                         _as: aerospike_core::expressions::map_val(btree),
                     }
                 }
+                // Core packs a HashMap literal key-sorted without the K-ordered
+                // flag, so the bytes are deterministic and the map stays unordered.
                 PythonValue::HashMap(h) => {
-                    // Convert to BTreeMap for deterministic key ordering. Rust HashMap iteration
-                    // order is non-deterministic, so we sort keys to ensure exact byte-level matching
-                    // with the server's stored format (which uses sorted keys for KEY_ORDERED maps).
-                    let mut btree_map: BTreeMap<aerospike_core::Value, aerospike_core::Value> = BTreeMap::new();
-                    for (k, v) in h {
-                        btree_map.insert(aerospike_core::Value::from(k), aerospike_core::Value::from(v));
-                    }
-
-                    // BTreeMap implements MapLike, so we can pass it directly
+                    let map: HashMap<aerospike_core::Value, aerospike_core::Value> = h
+                        .into_iter()
+                        .map(|(k, v)| (aerospike_core::Value::from(k), aerospike_core::Value::from(v)))
+                        .collect();
                     FilterExpression {
-                        _as: aerospike_core::expressions::map_val(btree_map),
+                        _as: aerospike_core::expressions::map_val(map),
                     }
                 }
                 _ => panic!("map_val requires a map value (HashMap)"),
