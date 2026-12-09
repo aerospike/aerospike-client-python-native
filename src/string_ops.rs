@@ -38,8 +38,9 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pyclass_enum, gen_stub_pymethods};
+use pyo3_stub_gen::{PyStubType, TypeInfo};
 
-use crate::cdt::CTX;
+use crate::cdt::{flags_byte, CTX};
 use crate::operations::OperationType;
 
 ////////////////////////////////////////////////////////////////////////////////////////////
@@ -50,8 +51,8 @@ use crate::operations::OperationType;
 
 /// Per-operation write flags for string modify ops. Combine with bitwise OR.
 ///
-/// ``CREATE_ONLY`` and ``UPDATE_ONLY`` are mutually exclusive; sending both
-/// is a server ``ParameterError``.
+/// ``CREATE_ONLY`` and ``UPDATE_ONLY`` are mutually exclusive; passing both
+/// raises ``ValueError`` when the op is built, as does any undefined bit.
 #[gen_stub_pyclass_enum]
 #[pyclass(from_py_object, name = "StringWriteFlags", module = "aerospike_native._native")]
 #[repr(u8)]
@@ -63,8 +64,8 @@ pub enum StringWriteFlags {
     /// Apply only if the bin does not already exist; a live bin raises
     /// ``BinExistsError`` (suppressible with ``NO_FAIL``). Valid only on the
     /// additive ops (insert, overwrite, concat, append, prepend, pad_start,
-    /// pad_end, repeat) and never with a CTX path — either misuse is a
-    /// server ``ParameterError``, which ``NO_FAIL`` does not suppress.
+    /// pad_end, repeat) and never with a CTX path — either misuse raises
+    /// ``ValueError`` when the op is built, with or without ``NO_FAIL``.
     #[pyo3(name = "CREATE_ONLY")]
     CreateOnly = 1,
     /// Apply only to an existing bin: on a missing bin the op is a silent
@@ -174,15 +175,15 @@ impl StringWriteFlags {
 }
 
 /// Extract write flags as u8 from `StringWriteFlags` or `int` (bitmask).
-/// Used by both `StringWriteFlags`' bitwise dunders and by the
-/// `StringOperation` factory methods that accept a `flags=` kwarg.
+/// Used by `StringWriteFlags`' bitwise dunders and, through
+/// `StringWriteFlagsArg`, by every string op that takes write flags.
 #[inline]
 pub(crate) fn string_write_flags_from_py(ob: &Bound<'_, PyAny>) -> PyResult<u8> {
     if let Ok(f) = ob.extract::<StringWriteFlags>() {
         return Ok(u8::from(f));
     }
     if let Ok(i) = ob.extract::<i64>() {
-        return Ok(i as u8);
+        return flags_byte(i);
     }
     Err(PyValueError::new_err("flags must be StringWriteFlags or int"))
 }
@@ -318,9 +319,89 @@ pub(crate) fn string_regex_flags_from_py(ob: &Bound<'_, PyAny>) -> PyResult<u8> 
         return Ok(u8::from(f));
     }
     if let Ok(i) = ob.extract::<i64>() {
-        return Ok(i as u8);
+        return flags_byte(i);
     }
     Err(PyValueError::new_err("regex_flags must be StringRegexFlags or int"))
+}
+
+/// Defines a string-op flags argument: a flag enum member or an ``int``
+/// bitmask, narrowed to the one-byte wire field by `$from_py`.
+macro_rules! string_flags_arg {
+    ($arg:ident, $flags:ty, $from_py:path) => {
+        #[derive(Debug, Clone, Copy)]
+        pub struct $arg(pub(crate) u8);
+
+        impl $arg {
+            pub(crate) const DEFAULT: $arg = $arg(0);
+        }
+
+        impl<'a, 'py> FromPyObject<'a, 'py> for $arg {
+            type Error = PyErr;
+
+            fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
+                $from_py(&obj).map($arg)
+            }
+        }
+
+        // Lets the stub generator render the signature default as an int.
+        impl<'py> IntoPyObject<'py> for $arg {
+            type Target = pyo3::types::PyInt;
+            type Output = Bound<'py, pyo3::types::PyInt>;
+            type Error = std::convert::Infallible;
+
+            fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
+                self.0.into_pyobject(py)
+            }
+        }
+
+        impl PyStubType for $arg {
+            fn type_output() -> TypeInfo {
+                <$flags>::type_input() | i64::type_input()
+            }
+        }
+    };
+}
+
+string_flags_arg!(StringWriteFlagsArg, StringWriteFlags, string_write_flags_from_py);
+string_flags_arg!(StringRegexFlagsArg, StringRegexFlags, string_regex_flags_from_py);
+
+impl StringWriteFlagsArg {
+    /// The flag byte for an additive op (one that may create the bin).
+    pub(crate) fn for_additive_op(self, op: &str, ctx: Option<&[CTX]>) -> PyResult<u8> {
+        self.checked(op, true, ctx)
+    }
+
+    /// The flag byte for an op that only modifies an existing bin.
+    pub(crate) fn for_modify_op(self, op: &str, ctx: Option<&[CTX]>) -> PyResult<u8> {
+        self.checked(op, false, ctx)
+    }
+
+    /// Refuses the flags the server rejects with a parameter error, so the
+    /// misuse fails where it is written rather than when the command runs.
+    fn checked(self, op: &str, additive: bool, ctx: Option<&[CTX]>) -> PyResult<u8> {
+        const CREATE_ONLY: u8 = StringWriteFlags::CreateOnly as u8;
+        const UPDATE_ONLY: u8 = StringWriteFlags::UpdateOnly as u8;
+        const KNOWN: u8 = CREATE_ONLY | UPDATE_ONLY | StringWriteFlags::NoFail as u8;
+
+        let flags = self.0;
+        let refuse = |reason: String| Err(PyValueError::new_err(reason));
+        if flags & !KNOWN != 0 {
+            return refuse(format!("invalid string write flags {flags} for {op}"));
+        }
+        if flags & CREATE_ONLY == 0 {
+            return Ok(flags);
+        }
+        if flags & UPDATE_ONLY != 0 {
+            return refuse(format!("CREATE_ONLY and UPDATE_ONLY are mutually exclusive ({op})"));
+        }
+        if !additive {
+            return refuse(format!("CREATE_ONLY is not valid for {op}, which cannot create a bin"));
+        }
+        if ctx.is_some_and(|c| !c.is_empty()) {
+            return refuse(format!("CREATE_ONLY is not valid for {op} with a CTX path"));
+        }
+        Ok(flags)
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////
@@ -573,9 +654,9 @@ impl StringOperation {
     /// True if the ICU regex ``pattern`` matches the bin. ``flags`` is an
     /// OR-combined ``StringRegexFlags`` bitmask (or 0 for no flags).
     #[staticmethod]
-    #[pyo3(signature = (bin, pattern, flags=0, *, ctx=None))]
-    pub fn regex_compare(bin: String, pattern: String, flags: u8, ctx: Option<Vec<CTX>>) -> Self {
-        StringOperation { op: OperationType::StringRegexCompare(bin, pattern, flags), ctx }
+    #[pyo3(signature = (bin, pattern, flags=StringRegexFlagsArg::DEFAULT, *, ctx=None))]
+    pub fn regex_compare(bin: String, pattern: String, flags: StringRegexFlagsArg, ctx: Option<Vec<CTX>>) -> Self {
+        StringOperation { op: OperationType::StringRegexCompare(bin, pattern, flags.0), ctx }
     }
 
     // -----------------------------------------------------------------
@@ -585,24 +666,27 @@ impl StringOperation {
     /// Splice ``value`` into the bin at codepoint ``index``. Negative index
     /// counts from the end.
     #[staticmethod]
-    #[pyo3(signature = (bin, index, value, *, flags=0, ctx=None))]
-    pub fn insert(bin: String, index: i64, value: String, flags: u8, ctx: Option<Vec<CTX>>) -> Self {
-        StringOperation { op: OperationType::StringInsert(bin, index, value, flags), ctx }
+    #[pyo3(signature = (bin, index, value, *, flags=StringWriteFlagsArg::DEFAULT, ctx=None))]
+    pub fn insert(bin: String, index: i64, value: String, flags: StringWriteFlagsArg, ctx: Option<Vec<CTX>>) -> PyResult<Self> {
+        let flags = flags.for_additive_op("insert", ctx.as_deref())?;
+        Ok(StringOperation { op: OperationType::StringInsert(bin, index, value, flags), ctx })
     }
 
     /// Overwrite codepoints starting at ``index`` with ``value``. May extend
     /// past the original length.
     #[staticmethod]
-    #[pyo3(signature = (bin, index, value, *, flags=0, ctx=None))]
-    pub fn overwrite(bin: String, index: i64, value: String, flags: u8, ctx: Option<Vec<CTX>>) -> Self {
-        StringOperation { op: OperationType::StringOverwrite(bin, index, value, flags), ctx }
+    #[pyo3(signature = (bin, index, value, *, flags=StringWriteFlagsArg::DEFAULT, ctx=None))]
+    pub fn overwrite(bin: String, index: i64, value: String, flags: StringWriteFlagsArg, ctx: Option<Vec<CTX>>) -> PyResult<Self> {
+        let flags = flags.for_additive_op("overwrite", ctx.as_deref())?;
+        Ok(StringOperation { op: OperationType::StringOverwrite(bin, index, value, flags), ctx })
     }
 
     /// Append ``value`` to the bin. Accepts either a single string or a
     /// list of strings; the list form appends each element in order.
     #[staticmethod]
-    #[pyo3(signature = (bin, value, *, flags=0, ctx=None))]
-    pub fn concat(bin: String, value: &Bound<'_, PyAny>, flags: u8, ctx: Option<Vec<CTX>>) -> PyResult<Self> {
+    #[pyo3(signature = (bin, value, *, flags=StringWriteFlagsArg::DEFAULT, ctx=None))]
+    pub fn concat(bin: String, value: &Bound<'_, PyAny>, flags: StringWriteFlagsArg, ctx: Option<Vec<CTX>>) -> PyResult<Self> {
+        let flags = flags.for_additive_op("concat", ctx.as_deref())?;
         // Accept either str or list[str]; the wire format is always list-of-strings.
         let values: Vec<String> = if let Ok(s) = value.extract::<String>() {
             vec![s]
@@ -617,17 +701,19 @@ impl StringOperation {
     /// Append ``value`` to the end of the bin. Single-value form (server sub-op
     /// 67); use ``concat`` for the list form.
     #[staticmethod]
-    #[pyo3(signature = (bin, value, *, flags=0, ctx=None))]
-    pub fn append(bin: String, value: String, flags: u8, ctx: Option<Vec<CTX>>) -> Self {
-        StringOperation { op: OperationType::StringAppend(bin, value, flags), ctx }
+    #[pyo3(signature = (bin, value, *, flags=StringWriteFlagsArg::DEFAULT, ctx=None))]
+    pub fn append(bin: String, value: String, flags: StringWriteFlagsArg, ctx: Option<Vec<CTX>>) -> PyResult<Self> {
+        let flags = flags.for_additive_op("append", ctx.as_deref())?;
+        Ok(StringOperation { op: OperationType::StringAppend(bin, value, flags), ctx })
     }
 
     /// Prepend ``value`` to the start of the bin. Distinct from ``insert(0, …)``
     /// — this is the server's dedicated prepend sub-op (68).
     #[staticmethod]
-    #[pyo3(signature = (bin, value, *, flags=0, ctx=None))]
-    pub fn prepend(bin: String, value: String, flags: u8, ctx: Option<Vec<CTX>>) -> Self {
-        StringOperation { op: OperationType::StringPrepend(bin, value, flags), ctx }
+    #[pyo3(signature = (bin, value, *, flags=StringWriteFlagsArg::DEFAULT, ctx=None))]
+    pub fn prepend(bin: String, value: String, flags: StringWriteFlagsArg, ctx: Option<Vec<CTX>>) -> PyResult<Self> {
+        let flags = flags.for_additive_op("prepend", ctx.as_deref())?;
+        Ok(StringOperation { op: OperationType::StringPrepend(bin, value, flags), ctx })
     }
 
     /// Remove the half-open codepoint range ``[start, end)`` from the bin,
@@ -640,8 +726,9 @@ impl StringOperation {
     /// ``[start, flags]`` wire would land the flags in the ``end`` slot and
     /// silently snip the empty range ``[start, 0)``.
     #[staticmethod]
-    #[pyo3(signature = (bin, start, end=None, *, flags=0, ctx=None))]
-    pub fn snip(bin: String, start: i64, end: Option<i64>, flags: u8, ctx: Option<Vec<CTX>>) -> PyResult<Self> {
+    #[pyo3(signature = (bin, start, end=None, *, flags=StringWriteFlagsArg::DEFAULT, ctx=None))]
+    pub fn snip(bin: String, start: i64, end: Option<i64>, flags: StringWriteFlagsArg, ctx: Option<Vec<CTX>>) -> PyResult<Self> {
+        let flags = flags.for_modify_op("snip", ctx.as_deref())?;
         if end.is_none() && flags != 0 {
             return Err(PyValueError::new_err(
                 "snip flags require an explicit end: the server parses snip args by position, \
@@ -653,90 +740,102 @@ impl StringOperation {
 
     /// Replace the first occurrence of ``needle`` with ``replacement``.
     #[staticmethod]
-    #[pyo3(signature = (bin, needle, replacement, *, flags=0, ctx=None))]
-    pub fn replace(bin: String, needle: String, replacement: String, flags: u8, ctx: Option<Vec<CTX>>) -> Self {
-        StringOperation { op: OperationType::StringReplace(bin, needle, replacement, flags), ctx }
+    #[pyo3(signature = (bin, needle, replacement, *, flags=StringWriteFlagsArg::DEFAULT, ctx=None))]
+    pub fn replace(bin: String, needle: String, replacement: String, flags: StringWriteFlagsArg, ctx: Option<Vec<CTX>>) -> PyResult<Self> {
+        let flags = flags.for_modify_op("replace", ctx.as_deref())?;
+        Ok(StringOperation { op: OperationType::StringReplace(bin, needle, replacement, flags), ctx })
     }
 
     /// Replace every occurrence of ``needle`` with ``replacement``.
     #[staticmethod]
-    #[pyo3(signature = (bin, needle, replacement, *, flags=0, ctx=None))]
-    pub fn replace_all(bin: String, needle: String, replacement: String, flags: u8, ctx: Option<Vec<CTX>>) -> Self {
-        StringOperation { op: OperationType::StringReplaceAll(bin, needle, replacement, flags), ctx }
+    #[pyo3(signature = (bin, needle, replacement, *, flags=StringWriteFlagsArg::DEFAULT, ctx=None))]
+    pub fn replace_all(bin: String, needle: String, replacement: String, flags: StringWriteFlagsArg, ctx: Option<Vec<CTX>>) -> PyResult<Self> {
+        let flags = flags.for_modify_op("replace_all", ctx.as_deref())?;
+        Ok(StringOperation { op: OperationType::StringReplaceAll(bin, needle, replacement, flags), ctx })
     }
 
     /// Uppercase the bin in place.
     #[staticmethod]
-    #[pyo3(signature = (bin, *, flags=0, ctx=None))]
-    pub fn upper(bin: String, flags: u8, ctx: Option<Vec<CTX>>) -> Self {
-        StringOperation { op: OperationType::StringUpper(bin, flags), ctx }
+    #[pyo3(signature = (bin, *, flags=StringWriteFlagsArg::DEFAULT, ctx=None))]
+    pub fn upper(bin: String, flags: StringWriteFlagsArg, ctx: Option<Vec<CTX>>) -> PyResult<Self> {
+        let flags = flags.for_modify_op("upper", ctx.as_deref())?;
+        Ok(StringOperation { op: OperationType::StringUpper(bin, flags), ctx })
     }
 
     /// Lowercase the bin in place.
     #[staticmethod]
-    #[pyo3(signature = (bin, *, flags=0, ctx=None))]
-    pub fn lower(bin: String, flags: u8, ctx: Option<Vec<CTX>>) -> Self {
-        StringOperation { op: OperationType::StringLower(bin, flags), ctx }
+    #[pyo3(signature = (bin, *, flags=StringWriteFlagsArg::DEFAULT, ctx=None))]
+    pub fn lower(bin: String, flags: StringWriteFlagsArg, ctx: Option<Vec<CTX>>) -> PyResult<Self> {
+        let flags = flags.for_modify_op("lower", ctx.as_deref())?;
+        Ok(StringOperation { op: OperationType::StringLower(bin, flags), ctx })
     }
 
     /// Apply a locale-independent case fold (lowercase). Useful for
     /// normalized comparison keys.
     #[staticmethod]
-    #[pyo3(signature = (bin, *, flags=0, ctx=None))]
-    pub fn case_fold(bin: String, flags: u8, ctx: Option<Vec<CTX>>) -> Self {
-        StringOperation { op: OperationType::StringCaseFold(bin, flags), ctx }
+    #[pyo3(signature = (bin, *, flags=StringWriteFlagsArg::DEFAULT, ctx=None))]
+    pub fn case_fold(bin: String, flags: StringWriteFlagsArg, ctx: Option<Vec<CTX>>) -> PyResult<Self> {
+        let flags = flags.for_modify_op("case_fold", ctx.as_deref())?;
+        Ok(StringOperation { op: OperationType::StringCaseFold(bin, flags), ctx })
     }
 
     /// Normalize the bin to Unicode NFC form. Already-normalized strings
     /// are unchanged.
     #[staticmethod]
-    #[pyo3(signature = (bin, *, flags=0, ctx=None))]
-    pub fn normalize_nfc(bin: String, flags: u8, ctx: Option<Vec<CTX>>) -> Self {
-        StringOperation { op: OperationType::StringNormalizeNfc(bin, flags), ctx }
+    #[pyo3(signature = (bin, *, flags=StringWriteFlagsArg::DEFAULT, ctx=None))]
+    pub fn normalize_nfc(bin: String, flags: StringWriteFlagsArg, ctx: Option<Vec<CTX>>) -> PyResult<Self> {
+        let flags = flags.for_modify_op("normalize_nfc", ctx.as_deref())?;
+        Ok(StringOperation { op: OperationType::StringNormalizeNfc(bin, flags), ctx })
     }
 
     /// Strip whitespace from the start of the bin.
     #[staticmethod]
-    #[pyo3(signature = (bin, *, flags=0, ctx=None))]
-    pub fn trim_start(bin: String, flags: u8, ctx: Option<Vec<CTX>>) -> Self {
-        StringOperation { op: OperationType::StringTrimStart(bin, flags), ctx }
+    #[pyo3(signature = (bin, *, flags=StringWriteFlagsArg::DEFAULT, ctx=None))]
+    pub fn trim_start(bin: String, flags: StringWriteFlagsArg, ctx: Option<Vec<CTX>>) -> PyResult<Self> {
+        let flags = flags.for_modify_op("trim_start", ctx.as_deref())?;
+        Ok(StringOperation { op: OperationType::StringTrimStart(bin, flags), ctx })
     }
 
     /// Strip whitespace from the end of the bin.
     #[staticmethod]
-    #[pyo3(signature = (bin, *, flags=0, ctx=None))]
-    pub fn trim_end(bin: String, flags: u8, ctx: Option<Vec<CTX>>) -> Self {
-        StringOperation { op: OperationType::StringTrimEnd(bin, flags), ctx }
+    #[pyo3(signature = (bin, *, flags=StringWriteFlagsArg::DEFAULT, ctx=None))]
+    pub fn trim_end(bin: String, flags: StringWriteFlagsArg, ctx: Option<Vec<CTX>>) -> PyResult<Self> {
+        let flags = flags.for_modify_op("trim_end", ctx.as_deref())?;
+        Ok(StringOperation { op: OperationType::StringTrimEnd(bin, flags), ctx })
     }
 
     /// Strip whitespace from both ends of the bin.
     #[staticmethod]
-    #[pyo3(signature = (bin, *, flags=0, ctx=None))]
-    pub fn trim(bin: String, flags: u8, ctx: Option<Vec<CTX>>) -> Self {
-        StringOperation { op: OperationType::StringTrim(bin, flags), ctx }
+    #[pyo3(signature = (bin, *, flags=StringWriteFlagsArg::DEFAULT, ctx=None))]
+    pub fn trim(bin: String, flags: StringWriteFlagsArg, ctx: Option<Vec<CTX>>) -> PyResult<Self> {
+        let flags = flags.for_modify_op("trim", ctx.as_deref())?;
+        Ok(StringOperation { op: OperationType::StringTrim(bin, flags), ctx })
     }
 
     /// Prepend ``pad_string`` repeatedly until the bin reaches
     /// ``target_length`` codepoints. No-op if already at or above target.
     #[staticmethod]
-    #[pyo3(signature = (bin, target_length, pad_string, *, flags=0, ctx=None))]
-    pub fn pad_start(bin: String, target_length: i64, pad_string: String, flags: u8, ctx: Option<Vec<CTX>>) -> Self {
-        StringOperation { op: OperationType::StringPadStart(bin, target_length, pad_string, flags), ctx }
+    #[pyo3(signature = (bin, target_length, pad_string, *, flags=StringWriteFlagsArg::DEFAULT, ctx=None))]
+    pub fn pad_start(bin: String, target_length: i64, pad_string: String, flags: StringWriteFlagsArg, ctx: Option<Vec<CTX>>) -> PyResult<Self> {
+        let flags = flags.for_additive_op("pad_start", ctx.as_deref())?;
+        Ok(StringOperation { op: OperationType::StringPadStart(bin, target_length, pad_string, flags), ctx })
     }
 
     /// Append ``pad_string`` repeatedly until the bin reaches
     /// ``target_length`` codepoints. No-op if already at or above target.
     #[staticmethod]
-    #[pyo3(signature = (bin, target_length, pad_string, *, flags=0, ctx=None))]
-    pub fn pad_end(bin: String, target_length: i64, pad_string: String, flags: u8, ctx: Option<Vec<CTX>>) -> Self {
-        StringOperation { op: OperationType::StringPadEnd(bin, target_length, pad_string, flags), ctx }
+    #[pyo3(signature = (bin, target_length, pad_string, *, flags=StringWriteFlagsArg::DEFAULT, ctx=None))]
+    pub fn pad_end(bin: String, target_length: i64, pad_string: String, flags: StringWriteFlagsArg, ctx: Option<Vec<CTX>>) -> PyResult<Self> {
+        let flags = flags.for_additive_op("pad_end", ctx.as_deref())?;
+        Ok(StringOperation { op: OperationType::StringPadEnd(bin, target_length, pad_string, flags), ctx })
     }
 
     /// Repeat the bin contents ``count`` times. ``count`` must be non-negative.
     #[staticmethod]
-    #[pyo3(signature = (bin, count, *, flags=0, ctx=None))]
-    pub fn repeat(bin: String, count: i64, flags: u8, ctx: Option<Vec<CTX>>) -> Self {
-        StringOperation { op: OperationType::StringRepeat(bin, count, flags), ctx }
+    #[pyo3(signature = (bin, count, *, flags=StringWriteFlagsArg::DEFAULT, ctx=None))]
+    pub fn repeat(bin: String, count: i64, flags: StringWriteFlagsArg, ctx: Option<Vec<CTX>>) -> PyResult<Self> {
+        let flags = flags.for_additive_op("repeat", ctx.as_deref())?;
+        Ok(StringOperation { op: OperationType::StringRepeat(bin, count, flags), ctx })
     }
 
     /// Replace the first match of ``pattern`` (ICU regex) with
@@ -744,15 +843,27 @@ impl StringOperation {
     /// replace every match.
     ///
     /// ``flags`` carries the regex flags; ``write_flags`` carries the
-    /// ``StringWriteFlags`` bitmask (``UPDATE_ONLY`` / ``NO_FAIL``). The
-    /// server rejects ``CREATE_ONLY`` here because a regex replace cannot
-    /// create a bin.
+    /// ``StringWriteFlags`` bitmask (``UPDATE_ONLY`` / ``NO_FAIL``).
+    /// ``CREATE_ONLY`` raises ``ValueError`` here because a regex replace
+    /// cannot create a bin.
     #[staticmethod]
-    #[pyo3(signature = (bin, pattern, replacement, flags=0, *, write_flags=0, ctx=None))]
+    #[pyo3(signature = (
+        bin, pattern, replacement, flags=StringRegexFlagsArg::DEFAULT, *,
+        write_flags=StringWriteFlagsArg::DEFAULT, ctx=None,
+    ))]
     pub fn regex_replace(
-        bin: String, pattern: String, replacement: String, flags: u8, write_flags: u8, ctx: Option<Vec<CTX>>,
-    ) -> Self {
-        StringOperation { op: OperationType::StringRegexReplace(bin, pattern, replacement, flags, write_flags), ctx }
+        bin: String,
+        pattern: String,
+        replacement: String,
+        flags: StringRegexFlagsArg,
+        write_flags: StringWriteFlagsArg,
+        ctx: Option<Vec<CTX>>,
+    ) -> PyResult<Self> {
+        let write_flags = write_flags.for_modify_op("regex_replace", ctx.as_deref())?;
+        Ok(StringOperation {
+            op: OperationType::StringRegexReplace(bin, pattern, replacement, flags.0, write_flags),
+            ctx,
+        })
     }
 
     // -----------------------------------------------------------------

@@ -1560,6 +1560,8 @@ pub enum Concurrency {
     /// (``SelectFlags.VALUE | SelectFlags.NO_FAIL``) — the result is a regular
     /// ``int`` and can be passed directly to ``CdtOperation.select_by_path(..., flag=...)``.
     ///
+    /// A negative ``flag``, or one with bit ``0x04`` set, raises ``ValueError``.
+    ///
     /// Requires Aerospike Server version >= 8.1.1.
     #[gen_stub_pyclass]
     #[pyclass(name = "SelectFlags", module = "aerospike_native._native")]
@@ -1603,6 +1605,8 @@ pub enum Concurrency {
     /// (``ModifyFlags.DEFAULT | ModifyFlags.NO_FAIL``) — the result is a regular
     /// ``int`` and can be passed directly to ``CdtOperation.modify_by_path(..., flag=...)``.
     ///
+    /// A negative ``flag``, or one with bit ``0x04`` set, raises ``ValueError``.
+    ///
     /// Requires Aerospike Server version >= 8.1.1.
     #[gen_stub_pyclass]
     #[pyclass(name = "ModifyFlags", module = "aerospike_native._native")]
@@ -1617,6 +1621,18 @@ pub enum Concurrency {
         /// Ignore type errors instead of failing.
         #[classattr]
         const NO_FAIL: i64 = 0x10;
+    }
+
+    /// Refuses a path select or modify flag no caller can mean. Bit ``0x04``
+    /// is the internal apply bit, which the modify packer always sets, so a
+    /// modify flag carrying it would otherwise run as ``DEFAULT`` silently.
+    pub(crate) fn check_path_flag(kind: &str, flag: i64) -> PyResult<i64> {
+        if flag < 0 || flag & 0x04 != 0 {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "invalid {kind} flag {flag}: must be non-negative with bit 0x04 clear"
+            )));
+        }
+        Ok(flag)
     }
 
     ////////////////////////////////////////////////////////////////////////////////////////////

@@ -4433,40 +4433,40 @@ class FilterExpression:
         OP_NOT_APPLICABLE (26). Only bin-sourced inputs are verified.
         """
     @staticmethod
-    def string_regex_compare_with_flags(pattern: FilterExpression, regex_flags: builtins.int, src: FilterExpression) -> FilterExpression:
+    def string_regex_compare_with_flags(pattern: FilterExpression, regex_flags: StringRegexFlags  |  builtins.int, src: FilterExpression) -> FilterExpression:
         r"""
         Returns BOOL — `src` matches ICU regex `pattern` with the given
         `regex_flags` (OR-combined `StringRegexFlags` bitmask).
         """
     @staticmethod
-    def string_insert(flags: builtins.int, index: FilterExpression, value: FilterExpression, src: FilterExpression) -> FilterExpression:
+    def string_insert(flags: StringWriteFlags  |  builtins.int, index: FilterExpression, value: FilterExpression, src: FilterExpression) -> FilterExpression:
         r"""
         Returns STRING — `src` with `value` spliced in at codepoint `index`.
         """
     @staticmethod
-    def string_overwrite(flags: builtins.int, index: FilterExpression, value: FilterExpression, src: FilterExpression) -> FilterExpression:
+    def string_overwrite(flags: StringWriteFlags  |  builtins.int, index: FilterExpression, value: FilterExpression, src: FilterExpression) -> FilterExpression:
         r"""
         Returns STRING — `src` with codepoints starting at `index` overwritten by `value`.
         """
     @staticmethod
-    def string_concat(flags: builtins.int, values: FilterExpression, src: FilterExpression) -> FilterExpression:
+    def string_concat(flags: StringWriteFlags  |  builtins.int, values: FilterExpression, src: FilterExpression) -> FilterExpression:
         r"""
         Returns STRING — `src` concatenated with the LIST-yielding `values` expression.
         Per spec §3.7 the expression-path `concat` always takes a list source;
         single-string callers must wrap via ``FilterExpression.list_val([s])``.
         """
     @staticmethod
-    def string_append(flags: builtins.int, value: FilterExpression, src: FilterExpression) -> FilterExpression:
+    def string_append(flags: StringWriteFlags  |  builtins.int, value: FilterExpression, src: FilterExpression) -> FilterExpression:
         r"""
         Returns STRING — `src` with `value` joined onto its end.
         """
     @staticmethod
-    def string_prepend(flags: builtins.int, value: FilterExpression, src: FilterExpression) -> FilterExpression:
+    def string_prepend(flags: StringWriteFlags  |  builtins.int, value: FilterExpression, src: FilterExpression) -> FilterExpression:
         r"""
         Returns STRING — `src` with `value` joined onto its front.
         """
     @staticmethod
-    def string_snip(flags: builtins.int, start: FilterExpression, end: FilterExpression, src: FilterExpression) -> FilterExpression:
+    def string_snip(flags: StringWriteFlags  |  builtins.int, start: FilterExpression, end: FilterExpression, src: FilterExpression) -> FilterExpression:
         r"""
         Returns STRING — `src` with the half-open codepoint range ``[start, end)`` removed.
         Use ``string_snip_from`` to snip from `start` through the end.
@@ -4481,67 +4481,67 @@ class FilterExpression:
         explicit `end` when the flags have to be honored.
         """
     @staticmethod
-    def string_replace(flags: builtins.int, needle: FilterExpression, replacement: FilterExpression, src: FilterExpression) -> FilterExpression:
+    def string_replace(flags: StringWriteFlags  |  builtins.int, needle: FilterExpression, replacement: FilterExpression, src: FilterExpression) -> FilterExpression:
         r"""
         Returns STRING — `src` with the first occurrence of `needle` replaced by `replacement`.
         """
     @staticmethod
-    def string_replace_all(flags: builtins.int, needle: FilterExpression, replacement: FilterExpression, src: FilterExpression) -> FilterExpression:
+    def string_replace_all(flags: StringWriteFlags  |  builtins.int, needle: FilterExpression, replacement: FilterExpression, src: FilterExpression) -> FilterExpression:
         r"""
         Returns STRING — `src` with every occurrence of `needle` replaced by `replacement`.
         """
     @staticmethod
-    def string_upper(flags: builtins.int, src: FilterExpression) -> FilterExpression:
+    def string_upper(flags: StringWriteFlags  |  builtins.int, src: FilterExpression) -> FilterExpression:
         r"""
         Returns STRING — `src` uppercased.
         """
     @staticmethod
-    def string_lower(flags: builtins.int, src: FilterExpression) -> FilterExpression:
+    def string_lower(flags: StringWriteFlags  |  builtins.int, src: FilterExpression) -> FilterExpression:
         r"""
         Returns STRING — `src` lowercased.
         """
     @staticmethod
-    def string_case_fold(flags: builtins.int, src: FilterExpression) -> FilterExpression:
+    def string_case_fold(flags: StringWriteFlags  |  builtins.int, src: FilterExpression) -> FilterExpression:
         r"""
         Returns STRING — `src` with locale-independent case fold applied.
         """
     @staticmethod
-    def string_normalize_nfc(flags: builtins.int, src: FilterExpression) -> FilterExpression:
+    def string_normalize_nfc(flags: StringWriteFlags  |  builtins.int, src: FilterExpression) -> FilterExpression:
         r"""
         Returns STRING — `src` normalized to Unicode NFC form.
         """
     @staticmethod
-    def string_trim_start(flags: builtins.int, src: FilterExpression) -> FilterExpression:
+    def string_trim_start(flags: StringWriteFlags  |  builtins.int, src: FilterExpression) -> FilterExpression:
         r"""
         Returns STRING — `src` with whitespace stripped from the start.
         """
     @staticmethod
-    def string_trim_end(flags: builtins.int, src: FilterExpression) -> FilterExpression:
+    def string_trim_end(flags: StringWriteFlags  |  builtins.int, src: FilterExpression) -> FilterExpression:
         r"""
         Returns STRING — `src` with whitespace stripped from the end.
         """
     @staticmethod
-    def string_trim(flags: builtins.int, src: FilterExpression) -> FilterExpression:
+    def string_trim(flags: StringWriteFlags  |  builtins.int, src: FilterExpression) -> FilterExpression:
         r"""
         Returns STRING — `src` with whitespace stripped from both ends.
         """
     @staticmethod
-    def string_pad_start(flags: builtins.int, target_length: FilterExpression, pad_string: FilterExpression, src: FilterExpression) -> FilterExpression:
+    def string_pad_start(flags: StringWriteFlags  |  builtins.int, target_length: FilterExpression, pad_string: FilterExpression, src: FilterExpression) -> FilterExpression:
         r"""
         Returns STRING — `src` left-padded with `pad_string` to `target_length` codepoints.
         """
     @staticmethod
-    def string_pad_end(flags: builtins.int, target_length: FilterExpression, pad_string: FilterExpression, src: FilterExpression) -> FilterExpression:
+    def string_pad_end(flags: StringWriteFlags  |  builtins.int, target_length: FilterExpression, pad_string: FilterExpression, src: FilterExpression) -> FilterExpression:
         r"""
         Returns STRING — `src` right-padded with `pad_string` to `target_length` codepoints.
         """
     @staticmethod
-    def string_repeat(flags: builtins.int, count: FilterExpression, src: FilterExpression) -> FilterExpression:
+    def string_repeat(flags: StringWriteFlags  |  builtins.int, count: FilterExpression, src: FilterExpression) -> FilterExpression:
         r"""
         Returns STRING — `src` contents repeated `count` times.
         """
     @staticmethod
-    def string_regex_replace(pattern: FilterExpression, replacement: FilterExpression, regex_flags: builtins.int, src: FilterExpression) -> FilterExpression:
+    def string_regex_replace(pattern: FilterExpression, replacement: FilterExpression, regex_flags: StringRegexFlags  |  builtins.int, src: FilterExpression) -> FilterExpression:
         r"""
         Returns STRING — `src` with the first match of `pattern` replaced by
         `replacement`. Set the `GLOBAL` bit in `regex_flags` to replace every match.
@@ -5554,6 +5554,8 @@ class ModifyFlags:
     Namespace of plain ``int`` constants. Combine with bitwise OR
     (``ModifyFlags.DEFAULT | ModifyFlags.NO_FAIL``) — the result is a regular
     ``int`` and can be passed directly to ``CdtOperation.modify_by_path(..., flag=...)``.
+
+    A negative ``flag``, or one with bit ``0x04`` set, raises ``ValueError``.
 
     Requires Aerospike Server version >= 8.1.1.
     """
@@ -6732,6 +6734,8 @@ class SelectFlags:
     (``SelectFlags.VALUE | SelectFlags.NO_FAIL``) — the result is a regular
     ``int`` and can be passed directly to ``CdtOperation.select_by_path(..., flag=...)``.
 
+    A negative ``flag``, or one with bit ``0x04`` set, raises ``ValueError``.
+
     Requires Aerospike Server version >= 8.1.1.
     """
     MATCHING_TREE: builtins.int = 0
@@ -7119,43 +7123,43 @@ class StringOperation:
         the bin is not valid base64.
         """
     @staticmethod
-    def regex_compare(bin: builtins.str, pattern: builtins.str, flags: builtins.int = 0, *, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
+    def regex_compare(bin: builtins.str, pattern: builtins.str, flags: StringRegexFlags  |  builtins.int = 0, *, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
         r"""
         True if the ICU regex ``pattern`` matches the bin. ``flags`` is an
         OR-combined ``StringRegexFlags`` bitmask (or 0 for no flags).
         """
     @staticmethod
-    def insert(bin: builtins.str, index: builtins.int, value: builtins.str, *, flags: builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
+    def insert(bin: builtins.str, index: builtins.int, value: builtins.str, *, flags: StringWriteFlags  |  builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
         r"""
         Splice ``value`` into the bin at codepoint ``index``. Negative index
         counts from the end.
         """
     @staticmethod
-    def overwrite(bin: builtins.str, index: builtins.int, value: builtins.str, *, flags: builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
+    def overwrite(bin: builtins.str, index: builtins.int, value: builtins.str, *, flags: StringWriteFlags  |  builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
         r"""
         Overwrite codepoints starting at ``index`` with ``value``. May extend
         past the original length.
         """
     @staticmethod
-    def concat(bin: builtins.str, value: typing.Any, *, flags: builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
+    def concat(bin: builtins.str, value: typing.Any, *, flags: StringWriteFlags  |  builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
         r"""
         Append ``value`` to the bin. Accepts either a single string or a
         list of strings; the list form appends each element in order.
         """
     @staticmethod
-    def append(bin: builtins.str, value: builtins.str, *, flags: builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
+    def append(bin: builtins.str, value: builtins.str, *, flags: StringWriteFlags  |  builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
         r"""
         Append ``value`` to the end of the bin. Single-value form (server sub-op
         67); use ``concat`` for the list form.
         """
     @staticmethod
-    def prepend(bin: builtins.str, value: builtins.str, *, flags: builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
+    def prepend(bin: builtins.str, value: builtins.str, *, flags: StringWriteFlags  |  builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
         r"""
         Prepend ``value`` to the start of the bin. Distinct from ``insert(0, …)``
         — this is the server's dedicated prepend sub-op (68).
         """
     @staticmethod
-    def snip(bin: builtins.str, start: builtins.int, end: typing.Optional[builtins.int] = None, *, flags: builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
+    def snip(bin: builtins.str, start: builtins.int, end: typing.Optional[builtins.int] = None, *, flags: StringWriteFlags  |  builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
         r"""
         Remove the half-open codepoint range ``[start, end)`` from the bin,
         or everything from ``start`` through the end when ``end`` is None —
@@ -7168,80 +7172,80 @@ class StringOperation:
         silently snip the empty range ``[start, 0)``.
         """
     @staticmethod
-    def replace(bin: builtins.str, needle: builtins.str, replacement: builtins.str, *, flags: builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
+    def replace(bin: builtins.str, needle: builtins.str, replacement: builtins.str, *, flags: StringWriteFlags  |  builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
         r"""
         Replace the first occurrence of ``needle`` with ``replacement``.
         """
     @staticmethod
-    def replace_all(bin: builtins.str, needle: builtins.str, replacement: builtins.str, *, flags: builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
+    def replace_all(bin: builtins.str, needle: builtins.str, replacement: builtins.str, *, flags: StringWriteFlags  |  builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
         r"""
         Replace every occurrence of ``needle`` with ``replacement``.
         """
     @staticmethod
-    def upper(bin: builtins.str, *, flags: builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
+    def upper(bin: builtins.str, *, flags: StringWriteFlags  |  builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
         r"""
         Uppercase the bin in place.
         """
     @staticmethod
-    def lower(bin: builtins.str, *, flags: builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
+    def lower(bin: builtins.str, *, flags: StringWriteFlags  |  builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
         r"""
         Lowercase the bin in place.
         """
     @staticmethod
-    def case_fold(bin: builtins.str, *, flags: builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
+    def case_fold(bin: builtins.str, *, flags: StringWriteFlags  |  builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
         r"""
         Apply a locale-independent case fold (lowercase). Useful for
         normalized comparison keys.
         """
     @staticmethod
-    def normalize_nfc(bin: builtins.str, *, flags: builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
+    def normalize_nfc(bin: builtins.str, *, flags: StringWriteFlags  |  builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
         r"""
         Normalize the bin to Unicode NFC form. Already-normalized strings
         are unchanged.
         """
     @staticmethod
-    def trim_start(bin: builtins.str, *, flags: builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
+    def trim_start(bin: builtins.str, *, flags: StringWriteFlags  |  builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
         r"""
         Strip whitespace from the start of the bin.
         """
     @staticmethod
-    def trim_end(bin: builtins.str, *, flags: builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
+    def trim_end(bin: builtins.str, *, flags: StringWriteFlags  |  builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
         r"""
         Strip whitespace from the end of the bin.
         """
     @staticmethod
-    def trim(bin: builtins.str, *, flags: builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
+    def trim(bin: builtins.str, *, flags: StringWriteFlags  |  builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
         r"""
         Strip whitespace from both ends of the bin.
         """
     @staticmethod
-    def pad_start(bin: builtins.str, target_length: builtins.int, pad_string: builtins.str, *, flags: builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
+    def pad_start(bin: builtins.str, target_length: builtins.int, pad_string: builtins.str, *, flags: StringWriteFlags  |  builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
         r"""
         Prepend ``pad_string`` repeatedly until the bin reaches
         ``target_length`` codepoints. No-op if already at or above target.
         """
     @staticmethod
-    def pad_end(bin: builtins.str, target_length: builtins.int, pad_string: builtins.str, *, flags: builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
+    def pad_end(bin: builtins.str, target_length: builtins.int, pad_string: builtins.str, *, flags: StringWriteFlags  |  builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
         r"""
         Append ``pad_string`` repeatedly until the bin reaches
         ``target_length`` codepoints. No-op if already at or above target.
         """
     @staticmethod
-    def repeat(bin: builtins.str, count: builtins.int, *, flags: builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
+    def repeat(bin: builtins.str, count: builtins.int, *, flags: StringWriteFlags  |  builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
         r"""
         Repeat the bin contents ``count`` times. ``count`` must be non-negative.
         """
     @staticmethod
-    def regex_replace(bin: builtins.str, pattern: builtins.str, replacement: builtins.str, flags: builtins.int = 0, *, write_flags: builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
+    def regex_replace(bin: builtins.str, pattern: builtins.str, replacement: builtins.str, flags: StringRegexFlags  |  builtins.int = 0, *, write_flags: StringWriteFlags  |  builtins.int = 0, ctx: typing.Optional[typing.Sequence[CTX]] = None) -> StringOperation:
         r"""
         Replace the first match of ``pattern`` (ICU regex) with
         ``replacement``. Pass ``StringRegexFlags.GLOBAL`` in ``flags`` to
         replace every match.
 
         ``flags`` carries the regex flags; ``write_flags`` carries the
-        ``StringWriteFlags`` bitmask (``UPDATE_ONLY`` / ``NO_FAIL``). The
-        server rejects ``CREATE_ONLY`` here because a regex replace cannot
-        create a bin.
+        ``StringWriteFlags`` bitmask (``UPDATE_ONLY`` / ``NO_FAIL``).
+        ``CREATE_ONLY`` raises ``ValueError`` here because a regex replace
+        cannot create a bin.
         """
     @staticmethod
     def to_string(bin: builtins.str) -> StringOperation:
@@ -8905,8 +8909,8 @@ class StringWriteFlags(enum.Enum):
     r"""
     Per-operation write flags for string modify ops. Combine with bitwise OR.
 
-    ``CREATE_ONLY`` and ``UPDATE_ONLY`` are mutually exclusive; sending both
-    is a server ``ParameterError``.
+    ``CREATE_ONLY`` and ``UPDATE_ONLY`` are mutually exclusive; passing both
+    raises ``ValueError`` when the op is built, as does any undefined bit.
     """
     DEFAULT = ...
     r"""
@@ -8917,8 +8921,8 @@ class StringWriteFlags(enum.Enum):
     Apply only if the bin does not already exist; a live bin raises
     ``BinExistsError`` (suppressible with ``NO_FAIL``). Valid only on the
     additive ops (insert, overwrite, concat, append, prepend, pad_start,
-    pad_end, repeat) and never with a CTX path — either misuse is a
-    server ``ParameterError``, which ``NO_FAIL`` does not suppress.
+    pad_end, repeat) and never with a CTX path — either misuse raises
+    ``ValueError`` when the op is built, with or without ``NO_FAIL``.
     """
     UPDATE_ONLY = ...
     r"""
