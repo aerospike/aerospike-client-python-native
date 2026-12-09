@@ -78,7 +78,7 @@ jobs:
   # Smoke-install the published wheels across the platforms that would otherwise
   # silently fall back to a source build: the x86_64 baseline, linux aarch64,
   # free-threaded linux, Apple Silicon, and free-threaded Apple Silicon, on each
-  # dev Python, plus windows x64 on 3.14. Each leg pulls only the wheel matching
+  # dev Python, plus windows x64. Each leg pulls only the wheel matching
   # its (runner, interpreter) and asserts it installs and imports as a binary
   # wheel. fail-fast is off so one bad platform doesn't mask the others.
   smoke-install:
@@ -137,6 +137,10 @@ jobs:
             runs-on: macos-latest
             python: "3.15t"
             wheel-glob: "*cp315-cp315t-macosx*arm64*.whl"
+          - name: windows-x64-py315
+            runs-on: windows-2022
+            python: "3.15"
+            wheel-glob: "*cp315-cp315-win_amd64.whl"
     steps:
       - name: Set up Python
         uses: actions/setup-python@v6
