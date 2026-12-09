@@ -11,7 +11,8 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 [[package]]
 name = "aerospike-core"
 version = "3.1.0"
-source = "git+https://github.com/aerospike/aerospike-client-rust?rev=dc1a9904#dc1a9904c688cf97a2651db158c29c23cc5072ee"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0caa15c686ed66ade53fe88f9b0f89c07ab12a5fecf45ba74eaebd65ba9d82fe"
 dependencies = [
  "aerospike-macro",
  "aerospike-rt",
@@ -43,7 +44,8 @@ dependencies = [
 [[package]]
 name = "aerospike-macro"
 version = "3.1.0"
-source = "git+https://github.com/aerospike/aerospike-client-rust?rev=dc1a9904#dc1a9904c688cf97a2651db158c29c23cc5072ee"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c62af70dd204125660dbd48628251fb8dc487b8a3d0ba9cd0fed49bde0674398"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -53,7 +55,8 @@ dependencies = [
 [[package]]
 name = "aerospike-rt"
 version = "3.1.0"
-source = "git+https://github.com/aerospike/aerospike-client-rust?rev=dc1a9904#dc1a9904c688cf97a2651db158c29c23cc5072ee"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "baadc89bddcde0593d134fb6a1345dce1128073ed86c60e5cd068520093b7551"
 dependencies = [
  "tokio",
 ]
