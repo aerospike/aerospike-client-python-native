@@ -199,7 +199,9 @@ class TestExpirationMetadata(TestFixtureConnection):
         assert meta is not None
         assert "ttl" in meta
         assert meta["ttl"] > 0
-        assert meta["ttl"] <= 100
+        # The metadata TTL is the server's void time minus the client's clock, so a
+        # server clock running ahead of the client reads a second or two over.
+        assert meta["ttl"] <= 102
 
         # Cleanup
         await client.delete(key, policy=WritePolicy())
