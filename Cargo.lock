@@ -10,8 +10,8 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "aerospike-core"
-version = "3.0.0"
-source = "git+https://github.com/aerospike/aerospike-client-rust?rev=4d5bee16#4d5bee161caa90748e49f403fe915db93ecd28d7"
+version = "3.1.0"
+source = "git+https://github.com/aerospike/aerospike-client-rust?rev=dc1a9904#dc1a9904c688cf97a2651db158c29c23cc5072ee"
 dependencies = [
  "aerospike-macro",
  "aerospike-rt",
@@ -42,8 +42,8 @@ dependencies = [
 
 [[package]]
 name = "aerospike-macro"
-version = "3.0.0"
-source = "git+https://github.com/aerospike/aerospike-client-rust?rev=4d5bee16#4d5bee161caa90748e49f403fe915db93ecd28d7"
+version = "3.1.0"
+source = "git+https://github.com/aerospike/aerospike-client-rust?rev=dc1a9904#dc1a9904c688cf97a2651db158c29c23cc5072ee"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -52,8 +52,8 @@ dependencies = [
 
 [[package]]
 name = "aerospike-rt"
-version = "3.0.0"
-source = "git+https://github.com/aerospike/aerospike-client-rust?rev=4d5bee16#4d5bee161caa90748e49f403fe915db93ecd28d7"
+version = "3.1.0"
+source = "git+https://github.com/aerospike/aerospike-client-rust?rev=dc1a9904#dc1a9904c688cf97a2651db158c29c23cc5072ee"
 dependencies = [
  "tokio",
 ]
