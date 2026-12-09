@@ -15,12 +15,14 @@
 
 """Tests for map FilterExpression methods."""
 
+import pytest
+
 from aerospike_native import (
     ExpOperation,
     FilterExpression as fe, WritePolicy, ReadPolicy, Key,
-    MapPolicy, MapOrder, MapWriteMode, MapOperation, MapReturnType,
+    MapPolicy, MapOrder, MapWriteMode, MapOperation, MapReturnType, SortedMap,
 )
-from aerospike_native.exceptions import ServerError
+from aerospike_native.exceptions import FilteredOut, ServerError
 from fixtures import TestFixtureConnection
 
 
@@ -49,6 +51,49 @@ class TestMapExp(TestFixtureConnection):
             rec = await client.get(key, [bin_name], policy=rp)
             assert rec is not None
             assert isinstance(rec.bins[bin_name], dict)
+
+        finally:
+            try:
+                await client.delete(key, policy=wp)
+            except ServerError:
+                pass
+
+    async def test_unordered_map_equality(self, client):
+        """An unordered map bin equals a literal of either order, whatever the insertion order."""
+        key = Key("test", "test", "map_exp_ume")
+        wp = WritePolicy()
+        bin_name = "m"
+
+        try:
+            await client.put(key, {bin_name: {"c": 3, "a": 1, "b": 2}}, policy=wp)
+            for literal in ({"b": 2, "c": 3, "a": 1}, SortedMap({"a": 1, "b": 2, "c": 3})):
+                rp = ReadPolicy()
+                rp.filter_expression = fe.eq(fe.map_bin(bin_name), fe.map_val(literal))
+                assert await client.get(key, [bin_name], policy=rp) is not None
+
+            rp = ReadPolicy()
+            rp.filter_expression = fe.eq(fe.map_bin(bin_name), fe.map_val({"a": 1, "b": 2, "c": 4}))
+            with pytest.raises(FilteredOut):
+                await client.get(key, [bin_name], policy=rp)
+
+        finally:
+            try:
+                await client.delete(key, policy=wp)
+            except ServerError:
+                pass
+
+    async def test_map_literal_write_keeps_its_order(self, client):
+        """Writing a map literal through an expression stores it as put() would."""
+        key = Key("test", "test", "map_exp_lwo")
+        wp = WritePolicy()
+
+        try:
+            for literal, expected_type in (({"c": 3, "a": 1}, dict), (SortedMap({"c": 3, "a": 1}), SortedMap)):
+                await client.put(key, {"other": 1}, policy=wp)
+                await client.operate(key, [ExpOperation.write("m", fe.map_val(literal))], policy=wp)
+                stored = (await client.get(key, ["m"])).bins["m"]
+                assert type(stored) is expected_type
+                assert stored == {"a": 1, "c": 3}
 
         finally:
             try:

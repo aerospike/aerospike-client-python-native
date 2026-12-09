@@ -3187,9 +3187,11 @@ class FilterExpression:
     def map_val(val: typing.Any) -> FilterExpression:
         r"""
         Create Map bin value.
-        Converts HashMap to BTreeMap (OrderedMap) for exact byte-level matching.
-        map_val accepts both HashMap and BTreeMap (OrderedMap) via the MapLike trait.
-        We use BTreeMap to ensure deterministic key ordering for serialization matching.
+
+        A ``dict`` is an unordered map and a ``SortedMap`` a key-ordered one,
+        the same as ``put()`` stores each, so writing the value through an
+        expression keeps its order. Whole-map comparisons match across the
+        two kinds.
         """
     @staticmethod
     def geo_val(val: builtins.str) -> FilterExpression:
