@@ -372,9 +372,9 @@ impl AwsCredentials {
 /// has *address_field*, sorted by address. The credentials need only the
 /// ``ec2:DescribeInstances`` permission.
 ///
-/// Called at client construction, within *init_timeout*, and again every
-/// :attr:`ClientPolicy.discovery_refresh_interval` milliseconds, within
-/// *timeout*. *timeout* may not exceed
+/// Called at client construction and again every
+/// :attr:`ClientPolicy.discovery_refresh_interval` milliseconds, each time
+/// within *timeout*. *timeout* may not exceed
 /// :attr:`ClientPolicy.discovery_refresh_timeout`, and the provider cannot
 /// run with ``DiscoveryExecutionMode.TEND``: client construction fails
 /// otherwise. A failed refresh keeps the previous seeds.
@@ -428,10 +428,8 @@ impl AwsEc2TagSeedCandidateProvider {
     ///     port: Port given to every host.
     ///     tls_name: TLS name given to every host. ``None`` to default it
     ///         as for the constructor's seeds.
-    ///     timeout: Total time in milliseconds for one periodic refresh,
-    ///         credentials included.
-    ///     init_timeout: Total time in milliseconds for the refresh at
-    ///         client construction, which also finds the credentials.
+    ///     timeout: Total time in milliseconds for one refresh, at client
+    ///         construction or later, credentials included.
     ///     endpoint: EC2 endpoint URL, such as a VPC interface endpoint.
     ///         ``None`` for the regional endpoint.
     ///     credentials: Credentials to use before the rest of the chain.
@@ -458,7 +456,6 @@ impl AwsEc2TagSeedCandidateProvider {
             port = core_aws::DEFAULT_PORT,
             tls_name = None,
             timeout = core_aws::DEFAULT_TIMEOUT_MS,
-            init_timeout = core_aws::DEFAULT_INIT_TIMEOUT_MS,
             endpoint = None,
             credentials = None,
             credentials_hook = None,
@@ -471,7 +468,6 @@ impl AwsEc2TagSeedCandidateProvider {
         port: u16,
         tls_name: Option<String>,
         timeout: u32,
-        init_timeout: u32,
         endpoint: Option<String>,
         credentials: Option<AwsCredentials>,
         credentials_hook: Option<Bound<'_, PyAny>>,
@@ -480,8 +476,7 @@ impl AwsEc2TagSeedCandidateProvider {
             .region(region)
             .address_field(address_field.into())
             .port(port)
-            .timeout(timeout)
-            .init_timeout(init_timeout);
+            .timeout(timeout);
         for (name, values) in filters {
             builder = builder.filter(name, values);
         }
@@ -546,16 +541,10 @@ impl AwsEc2TagSeedCandidateProvider {
         self._as.tls_name()
     }
 
-    /// Total time in milliseconds for one periodic refresh.
+    /// Total time in milliseconds for one refresh.
     #[getter]
     pub fn timeout(&self) -> u32 {
         self._as.timeout()
-    }
-
-    /// Total time in milliseconds for the refresh at client construction.
-    #[getter]
-    pub fn init_timeout(&self) -> u32 {
-        self._as.init_timeout()
     }
 
     /// The configured EC2 endpoint, or ``None`` for the regional endpoint.
@@ -592,14 +581,13 @@ impl AwsEc2TagSeedCandidateProvider {
         };
         format!(
             "AwsEc2TagSeedCandidateProvider('{}', {{{}}}, address_field=AwsAddressField.{}, \
-             port={}, tls_name={}, timeout={}, init_timeout={}, endpoint={})",
+             port={}, tls_name={}, timeout={}, endpoint={})",
             self._as.region(),
             filters.join(", "),
             self._as.address_field().as_str().to_ascii_uppercase(),
             self._as.port(),
             quoted(self._as.tls_name()),
             self._as.timeout(),
-            self._as.init_timeout(),
             quoted(self._as.endpoint()),
         )
     }

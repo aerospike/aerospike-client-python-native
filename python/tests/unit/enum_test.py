@@ -286,6 +286,7 @@ class TestResultCodeCatalog:
     # Negative, client-assigned codes with their wire values. ASYNC_QUEUE_FULL
     # (-9) is reserved in core and never produced, so it has no constant.
     CORE_CLIENT_CODES = {
+        "ALTERNATE_ADDRESS_MISSING": -28,
         "SEED_DISCOVERY_FAILED": -27,
         "TRANSLATION_COLLISION": -26,
         "TRANSLATION_MISS": -25,

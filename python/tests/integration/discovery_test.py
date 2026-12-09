@@ -445,12 +445,26 @@ class TestAddressTranslator:
 
     async def test_strict_miss_leaves_the_peers_out(self, node_addresses):
         host, addresses = node_addresses
+        # Only the seed has a mapping: it is connected, its peers are not.
+        seed = {name: address for name, address in addresses.items() if address == host}
+        if not seed:
+            pytest.skip(f"the seed {host!r} is not the address of a node")
+        cp = sc_client_policy()
+        cp.use_services_alternate = False
+        cp.address_translator = PortMapAddressTranslator(seed)
+        cp.translation_on_miss = TranslationMissMode.STRICT
+        client = await new_client(cp, host)
+        try:
+            assert [node.name for node in client.nodes()] == list(seed)
+        finally:
+            await client.close()
+
+    async def test_strict_miss_on_the_seed_fails_the_client(self, node_addresses):
+        host, _ = node_addresses
         cp = sc_client_policy()
         cp.use_services_alternate = False
         cp.address_translator = StaticMapAddressTranslator({})
         cp.translation_on_miss = TranslationMissMode.STRICT
-        client = await new_client(cp, host)
-        try:
-            assert len(client.nodes()) == 1
-        finally:
-            await client.close()
+        with pytest.raises(ClientError) as exc_info:
+            await new_client(cp, host)
+        assert exc_info.value.result_code == ResultCode.TRANSLATION_MISS

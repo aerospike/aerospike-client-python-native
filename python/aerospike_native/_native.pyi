@@ -230,9 +230,9 @@ class AwsEc2TagSeedCandidateProvider:
     has *address_field*, sorted by address. The credentials need only the
     ``ec2:DescribeInstances`` permission.
 
-    Called at client construction, within *init_timeout*, and again every
-    :attr:`ClientPolicy.discovery_refresh_interval` milliseconds, within
-    *timeout*. *timeout* may not exceed
+    Called at client construction and again every
+    :attr:`ClientPolicy.discovery_refresh_interval` milliseconds, each time
+    within *timeout*. *timeout* may not exceed
     :attr:`ClientPolicy.discovery_refresh_timeout`, and the provider cannot
     run with ``DiscoveryExecutionMode.TEND``: client construction fails
     otherwise. A failed refresh keeps the previous seeds.
@@ -280,12 +280,7 @@ class AwsEc2TagSeedCandidateProvider:
     @property
     def timeout(self) -> builtins.int:
         r"""
-        Total time in milliseconds for one periodic refresh.
-        """
-    @property
-    def init_timeout(self) -> builtins.int:
-        r"""
-        Total time in milliseconds for the refresh at client construction.
+        Total time in milliseconds for one refresh.
         """
     @property
     def endpoint(self) -> typing.Optional[builtins.str]:
@@ -303,7 +298,7 @@ class AwsEc2TagSeedCandidateProvider:
         The credentials hook passed to the constructor, or ``None``.
         """
     def __eq__(self, other: builtins.object, /) -> builtins.bool: ...
-    def __new__(cls, region: builtins.str, filters: typing.Mapping[builtins.str, typing.Sequence[builtins.str]], address_field: AwsAddressField = ..., port: builtins.int = 3000, tls_name: typing.Optional[builtins.str] = None, timeout: builtins.int = 2000, init_timeout: builtins.int = 10000, endpoint: typing.Optional[builtins.str] = None, credentials: typing.Optional[AwsCredentials] = None, credentials_hook: typing.Optional[typing.Any] = None) -> AwsEc2TagSeedCandidateProvider:
+    def __new__(cls, region: builtins.str, filters: typing.Mapping[builtins.str, typing.Sequence[builtins.str]], address_field: AwsAddressField = ..., port: builtins.int = 3000, tls_name: typing.Optional[builtins.str] = None, timeout: builtins.int = 5000, endpoint: typing.Optional[builtins.str] = None, credentials: typing.Optional[AwsCredentials] = None, credentials_hook: typing.Optional[typing.Any] = None) -> AwsEc2TagSeedCandidateProvider:
         r"""
         Create a provider listing the instances in *region* that match
         *filters*.
@@ -318,10 +313,8 @@ class AwsEc2TagSeedCandidateProvider:
             port: Port given to every host.
             tls_name: TLS name given to every host. ``None`` to default it
                 as for the constructor's seeds.
-            timeout: Total time in milliseconds for one periodic refresh,
-                credentials included.
-            init_timeout: Total time in milliseconds for the refresh at
-                client construction, which also finds the credentials.
+            timeout: Total time in milliseconds for one refresh, at client
+                construction or later, credentials included.
             endpoint: EC2 endpoint URL, such as a VPC interface endpoint.
                 ``None`` for the regional endpoint.
             credentials: Credentials to use before the rest of the chain.
@@ -6518,6 +6511,7 @@ class ResultCode:
     INVALID_GEOJSON: ResultCode
     QUERY_NETIO_ERR: ResultCode
     QUERY_DUPLICATE: ResultCode
+    ALTERNATE_ADDRESS_MISSING: ResultCode
     SEED_DISCOVERY_FAILED: ResultCode
     TRANSLATION_COLLISION: ResultCode
     TRANSLATION_MISS: ResultCode

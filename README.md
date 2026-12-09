@@ -245,8 +245,8 @@ policy.seed_candidate_provider = AwsEc2TagSeedCandidateProvider(
 )
 ```
 
-Like the DNS provider, it refreshes on a background task, within its `timeout`
-(2 s); the first refresh, at construction, gets `init_timeout` (10 s). It
+Like the DNS provider, it refreshes on a background task. Every refresh,
+the first one at construction included, runs within its `timeout` (5 s). It
 cannot run in tend mode.
 
 For any other source, such as a service registry or a cloud API, subclass
@@ -296,8 +296,13 @@ policy.translation_on_miss = TranslationMissMode.STRICT
 
 A peer left out by a strict miss is logged with `ResultCode.TRANSLATION_MISS`
 (-25), and one whose translated address another node already has with
-`TRANSLATION_COLLISION` (-26). The constructor raises `ClientError` with
-`SEED_DISCOVERY_FAILED` (-27) when the provider fails and no seed is left.
+`TRANSLATION_COLLISION` (-26). A seed is held to the same rule: under
+`STRICT`, a seed whose own address has no mapping is not connected, and the
+constructor raises `ClientError` with `TRANSLATION_MISS` when no seed is left.
+The constructor raises `ClientError` with `SEED_DISCOVERY_FAILED` (-27) when
+the provider fails, or answers with no host, and no seed is left. A node that
+advertises no alternate address while `use_services_alternate` is set is
+reported with `ALTERNATE_ADDRESS_MISSING` (-28).
 
 ## Multi-record transactions (MRT)
 

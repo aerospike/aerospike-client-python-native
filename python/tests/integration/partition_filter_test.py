@@ -16,8 +16,17 @@
 import asyncio
 
 import pytest
-from aerospike_native import PartitionFilter, Key, QueryPolicy, Statement, PartitionStatus, Recordset, WritePolicy
-from aerospike_native.exceptions import ClientError
+from aerospike_native import (
+    Key,
+    PartitionFilter,
+    PartitionStatus,
+    QueryPolicy,
+    Recordset,
+    ResultCode,
+    Statement,
+    WritePolicy,
+)
+from aerospike_native.exceptions import InvalidNodeError
 
 from fixtures import TestFixtureInsertRecord
 
@@ -345,9 +354,10 @@ class TestQueryResume(TestFixtureInsertRecord):
             assert updated_pf.done()
 
             # No partition is left to assign, so the resumed stream fails.
-            with pytest.raises(ClientError, match="No nodes were assigned"):
+            with pytest.raises(InvalidNodeError, match="the cursor is done") as exc_info:
                 async for _ in await client.query(stmt, updated_pf, policy=policy):
                     pass
+            assert exc_info.value.result_code == ResultCode.INVALID_NODE_ERROR
         finally:
             for key in keys:
                 await client.delete(key, policy=wp)

@@ -899,6 +899,7 @@ pub enum Concurrency {
                 // like the other clients this class declares no constant for it.
                 AnyCode::Client(rc) => {
                     return match rc {
+                        ClientResultCode::AlternateAddressMissing => "ALTERNATE_ADDRESS_MISSING",
                         ClientResultCode::SeedDiscoveryFailed => "SEED_DISCOVERY_FAILED",
                         ClientResultCode::TranslationCollision => "TRANSLATION_COLLISION",
                         ClientResultCode::TranslationMiss => "TRANSLATION_MISS",
@@ -1216,6 +1217,8 @@ pub enum Concurrency {
         fn QUERY_DUPLICATE() -> ResultCode { ResultCode::from(CoreResultCode::QueryDuplicate) }
 
         // Client-assigned codes: the negative half of the namespace.
+        #[classattr]
+        fn ALTERNATE_ADDRESS_MISSING() -> ResultCode { ResultCode::from(ClientResultCode::AlternateAddressMissing) }
         #[classattr]
         fn SEED_DISCOVERY_FAILED() -> ResultCode { ResultCode::from(ClientResultCode::SeedDiscoveryFailed) }
         #[classattr]
