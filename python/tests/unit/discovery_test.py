@@ -253,7 +253,7 @@ class TestAwsEc2TagSeedCandidateProvider:
         assert provider.filters == {"tag:aerospike-cluster": ["prod-a"]}
         assert provider.address_field == AwsAddressField.PRIVATE_IP
         assert (provider.port, provider.tls_name, provider.endpoint) == (3000, None, None)
-        assert (provider.timeout, provider.init_timeout) == (2000, 10000)
+        assert provider.timeout == 5000
         assert provider.credentials is None and provider.credentials_hook is None
 
     def test_settings(self):
@@ -265,13 +265,12 @@ class TestAwsEc2TagSeedCandidateProvider:
             port=4333,
             tls_name="prod",
             timeout=60,
-            init_timeout=5000,
             endpoint="https://vpce-0123.ec2.eu-west-1.vpce.amazonaws.com",
             credentials=credentials,
         )
         assert list(provider.filters) == ["tag:aerospike-cluster", "subnet-id"]
         assert provider.address_field == AwsAddressField.PUBLIC_DNS
-        assert (provider.port, provider.tls_name, provider.timeout, provider.init_timeout) == (4333, "prod", 60, 5000)
+        assert (provider.port, provider.tls_name, provider.timeout) == (4333, "prod", 60)
         assert provider.endpoint == "https://vpce-0123.ec2.eu-west-1.vpce.amazonaws.com"
         assert provider.credentials == credentials
 

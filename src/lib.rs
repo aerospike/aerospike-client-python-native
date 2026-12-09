@@ -765,9 +765,9 @@ use crate::operations::{
     /// Converts a whole-batch failure into the Python error contract. The
     /// batch left its per-key results in place on the ops; once any row
     /// carries an outcome those results are part of the story and ride the
-    /// error as `BatchFailedError.records`. A failure
-    /// before anything was dispatched — every key unroutable, for example —
-    /// leaves every row untouched and surfaces the cause raw. Rows are moved,
+    /// error as `BatchFailedError.records`. A failure before any row got an
+    /// outcome — a request that cannot be built, for example — leaves every
+    /// row untouched and surfaces the cause raw. Rows are moved,
     /// not cloned; the ops are spent either way once the call has failed.
     fn batch_failed_with_rows(
         source: aerospike_core::errors::Error,

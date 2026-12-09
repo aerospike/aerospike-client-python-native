@@ -28,7 +28,13 @@ from aerospike_native import (
     RecordExistsAction,
     MapOperation, MapPolicy, MapReturnType, CTX,
 )
-from aerospike_native.exceptions import ServerError, ResultCode, InvalidNamespaceError, RecordNotFound
+from aerospike_native.exceptions import (
+    BatchFailedError,
+    InvalidNamespaceError,
+    RecordNotFound,
+    ResultCode,
+    ServerError,
+)
 
 from fixtures import trace_await
 
@@ -617,25 +623,31 @@ async def test_batch_operate_complex(client_and_keys):
 async def test_batch_invalid_namespace(client_and_keys):
     """Test batch operations with invalid namespace.
 
-    When every key is unroutable the Rust core still fails the call outright
-    (no batch left to send). Mixed batches record per-key INVALID_NAMESPACE
-    instead; see ``test_batch_mixed_with_invalid_namespace``.
+    When every key is unroutable there is no batch left to send, so the call
+    fails as a whole: ``BatchFailedError`` chained from the routing error,
+    with each row stamped INVALID_NAMESPACE. Mixed batches record per-key
+    INVALID_NAMESPACE instead; see ``test_batch_mixed_with_invalid_namespace``.
     """
 
     client, keys, _, _ = client_and_keys
 
     invalid_key = Key("invalid", "test", "batchkey1")
-
-    with pytest.raises(InvalidNamespaceError):
-        await client.batch_read([invalid_key], ["bbin"], batch_policy=None, read_policy=None)
-
     bwp = BatchWritePolicy()
-    with pytest.raises(InvalidNamespaceError):
-        await client.batch_write([invalid_key], [{"bbin": 100}], batch_policy=None, write_policy=bwp)
-
     operations = [Operation.put("bbin", 100)]
-    with pytest.raises(InvalidNamespaceError):
-        await client.batch_operate([invalid_key], [operations], batch_policy=None, write_policy=bwp)
+
+    calls = [
+        lambda: client.batch_read([invalid_key], ["bbin"], batch_policy=None, read_policy=None),
+        lambda: client.batch_write([invalid_key], [{"bbin": 100}], batch_policy=None, write_policy=bwp),
+        lambda: client.batch_operate([invalid_key], [operations], batch_policy=None, write_policy=bwp),
+    ]
+    for call in calls:
+        with pytest.raises(BatchFailedError) as exc_info:
+            await call()
+        err = exc_info.value
+        assert err.result_code == ResultCode.BATCH_FAILED
+        assert err.in_doubt is False
+        assert isinstance(err.__cause__, InvalidNamespaceError)
+        assert [row.result_code for row in err.records] == [ResultCode.INVALID_NAMESPACE]
 
 async def test_batch_exists(client_and_keys):
     """Test batch exists operations."""
