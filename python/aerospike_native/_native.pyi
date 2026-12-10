@@ -7447,7 +7447,7 @@ class TlsConfig:
         """
     @for_login_only.setter
     def for_login_only(self, value: builtins.bool) -> None: ...
-    def __new__(cls, cafile: typing.Optional[builtins.str] = None, *, protocols: typing.Optional[typing.Sequence[builtins.str]] = None, ciphers: typing.Optional[typing.Sequence[builtins.str]] = None, for_login_only: builtins.bool = False) -> TlsConfig:
+    def __new__(cls, cafile: typing.Optional[builtins.str] = None, *, protocols: typing.Optional[typing.Sequence[builtins.str]] = None, ciphers: typing.Optional[typing.Sequence[builtins.str]] = None, for_login_only: builtins.bool = False, trust_all_certificates: builtins.bool = False, revoked_serials: typing.Optional[typing.Sequence[int]] = None) -> TlsConfig:
         r"""
         Create a TlsConfig.
 
@@ -7470,12 +7470,27 @@ class TlsConfig:
                 Requires authentication; the client refuses it with no
                 credentials, where it would only mean "no TLS at all".
                 Default ``False``: TLS for all communication.
+            trust_all_certificates: Accept a server certificate from any
+                issuer, so *cafile* and the public roots are not consulted.
+                The certificate must still carry the server's TLS name and
+                revoked serials are still refused. The connection is
+                encrypted but the server is not authenticated, so this is
+                for development and testing only; a warning is logged.
+                Default ``False``.
+            revoked_serials: Serial numbers of server certificates to
+                refuse even when they are otherwise valid, as ``int`` values.
+                Checked on every TLS connection.
 
         Returns:
             TlsConfig
+
+        Raises:
+            ValueError: An unknown protocol or cipher name, or a negative
+                serial number.
+            IoError: A CA file that cannot be read or holds no certificates.
         """
     @staticmethod
-    def with_client_auth(cafile: typing.Optional[builtins.str], certfile: builtins.str, keyfile: builtins.str, *, protocols: typing.Optional[typing.Sequence[builtins.str]] = None, ciphers: typing.Optional[typing.Sequence[builtins.str]] = None, for_login_only: builtins.bool = False) -> TlsConfig:
+    def with_client_auth(cafile: typing.Optional[builtins.str], certfile: builtins.str, keyfile: builtins.str, *, keyfile_password: typing.Optional[builtins.str] = None, protocols: typing.Optional[typing.Sequence[builtins.str]] = None, ciphers: typing.Optional[typing.Sequence[builtins.str]] = None, for_login_only: builtins.bool = False, trust_all_certificates: builtins.bool = False, revoked_serials: typing.Optional[typing.Sequence[int]] = None) -> TlsConfig:
         r"""
         Create a TlsConfig with client (mutual) authentication.
 
@@ -7484,14 +7499,29 @@ class TlsConfig:
                 verify against the public roots compiled into the client;
                 see :meth:`TlsConfig`.
             certfile: Path to the client certificate file (PEM).
-            keyfile: Path to the client private key file (PEM, PKCS#8).
+            keyfile: Path to the client private key file (PEM, PKCS#8),
+                either plain (``BEGIN PRIVATE KEY``) or encrypted
+                (``BEGIN ENCRYPTED PRIVATE KEY``).
+            keyfile_password: Password that decrypts an encrypted
+                *keyfile*. Required for an encrypted key; refused for a
+                plain one.
             protocols: Allowed TLS versions; see :meth:`TlsConfig`.
             ciphers: Allowed cipher suites; see :meth:`TlsConfig`.
             for_login_only: TLS for the login exchange only; see
                 :meth:`TlsConfig`.
+            trust_all_certificates: Accept a server certificate from any
+                issuer; see :meth:`TlsConfig`.
+            revoked_serials: Server certificate serial numbers to refuse;
+                see :meth:`TlsConfig`.
 
         Returns:
             TlsConfig
+
+        Raises:
+            ValueError: An encrypted key without *keyfile_password*, a
+                password for a plain key, a wrong password, an unknown
+                protocol or cipher name, or a negative serial number.
+            IoError: A certificate or key file that cannot be read.
         """
 
 @typing.final

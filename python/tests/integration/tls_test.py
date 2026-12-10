@@ -16,9 +16,19 @@
 """Integration tests for TLS and PKI connection functionality."""
 
 import os
+import socket
+import ssl
+from pathlib import Path
+
 import pytest
 from aerospike_native import new_client, ClientPolicy, TlsConfig, AuthMode, Key
 from aerospike_native.exceptions import ConnectionError as AerospikeConnectionError
+
+TESTDATA = Path(__file__).resolve().parents[3] / "testdata"
+TEST_LEAF = str(TESTDATA / "test-leaf.pem")
+TEST_KEY = str(TESTDATA / "test-key.pem")
+TEST_KEY_ENCRYPTED = str(TESTDATA / "test-key-encrypted.pem")
+TEST_KEY_PASSWORD = "testdata-pass"
 
 
 def _tls_host_env():
@@ -120,6 +130,58 @@ class TestTlsConnection:
         assert connected is True
 
         await client.close()
+
+    def _policy(self, tls_config):
+        policy = ClientPolicy()
+        policy.use_services_alternate = True
+        policy.tls_config = tls_config
+        policy.set_auth_mode(
+            AuthMode.INTERNAL,
+            user=os.environ.get("AEROSPIKE_USER", "admin"),
+            password=os.environ.get("AEROSPIKE_PASSWORD", "admin"),
+        )
+        return policy
+
+    def _server_serial(self, tls_host, tls_ca_file, tls_name):
+        """The serial of the certificate the TLS node presents."""
+        host, _, port = tls_host.rpartition(":")
+        context = ssl.create_default_context(cafile=tls_ca_file)
+        context.check_hostname = False
+        # Test CAs often leave Basic Constraints non-critical, which strict
+        # mode refuses; only the serial is wanted here.
+        context.verify_flags &= ~ssl.VERIFY_X509_STRICT
+        with socket.create_connection((host, int(port)), timeout=5) as sock:
+            with context.wrap_socket(sock, server_hostname=tls_name) as conn:
+                return int(conn.getpeercert()["serialNumber"], 16)
+
+    async def test_trust_all_connects_without_a_ca_file(self, tls_host, tls_name):
+        """The node's private CA is not supplied, so only trust-all lets this through."""
+        if not tls_name:
+            pytest.skip("AEROSPIKE_TLS_NAME not set - the name is still checked")
+        host, _, port = tls_host.rpartition(":")
+        policy = self._policy(TlsConfig(trust_all_certificates=True))
+        client = await new_client(policy, f"{host}:{tls_name}:{port}")
+        assert client.is_connected()
+        await client.close()
+
+    async def test_unlisted_serial_connects(self, tls_host, tls_ca_file, tls_name):
+        if not tls_name:
+            pytest.skip("AEROSPIKE_TLS_NAME not set")
+        serial = self._server_serial(tls_host, tls_ca_file, tls_name)
+        host, _, port = tls_host.rpartition(":")
+        policy = self._policy(TlsConfig(tls_ca_file, revoked_serials=[serial + 1]))
+        client = await new_client(policy, f"{host}:{tls_name}:{port}")
+        assert client.is_connected()
+        await client.close()
+
+    async def test_revoked_server_serial_refuses_the_connection(self, tls_host, tls_ca_file, tls_name):
+        if not tls_name:
+            pytest.skip("AEROSPIKE_TLS_NAME not set")
+        serial = self._server_serial(tls_host, tls_ca_file, tls_name)
+        host, _, port = tls_host.rpartition(":")
+        policy = self._policy(TlsConfig(tls_ca_file, revoked_serials=[serial]))
+        with pytest.raises(AerospikeConnectionError):
+            await new_client(policy, f"{host}:{tls_name}:{port}")
 
 
 def _tls_client_cert_exists():
@@ -280,6 +342,44 @@ class TestTlsConfigOptions:
         is a configuration mistake, so it raises the same class as a bad name."""
         with pytest.raises(ValueError, match="no usable cipher suites"):
             TlsConfig(protocols=["TLSv1.2"], ciphers=["TLS13_AES_256_GCM_SHA384"])
+
+    def test_trust_all_accepted(self):
+        assert TlsConfig(trust_all_certificates=True) is not None
+
+    def test_revoked_serials_take_full_width_ints(self):
+        """Serials run to 20 bytes, past any fixed-width integer."""
+        assert TlsConfig(revoked_serials=[1, 0x8BADF00D, 2**159 + 7]) is not None
+
+    def test_negative_serial_raises(self):
+        with pytest.raises(ValueError, match="not negative"):
+            TlsConfig(revoked_serials=[-1])
+
+    def test_serial_must_be_an_int(self):
+        with pytest.raises(TypeError):
+            TlsConfig(revoked_serials=["8BADF00D"])
+
+    def test_encrypted_key_with_its_password(self):
+        config = TlsConfig.with_client_auth(
+            None, TEST_LEAF, TEST_KEY_ENCRYPTED, keyfile_password=TEST_KEY_PASSWORD
+        )
+        assert config is not None
+
+    def test_encrypted_key_without_a_password_raises(self):
+        with pytest.raises(ValueError, match="pass keyfile_password"):
+            TlsConfig.with_client_auth(None, TEST_LEAF, TEST_KEY_ENCRYPTED)
+
+    def test_wrong_key_password_raises(self):
+        with pytest.raises(ValueError, match="Cannot decrypt"):
+            TlsConfig.with_client_auth(
+                None, TEST_LEAF, TEST_KEY_ENCRYPTED, keyfile_password="wrong"
+            )
+
+    def test_password_for_a_plain_key_raises(self):
+        """A password that would be silently ignored hides a mixed-up key file."""
+        with pytest.raises(ValueError, match="no encrypted private key"):
+            TlsConfig.with_client_auth(
+                None, TEST_LEAF, TEST_KEY, keyfile_password=TEST_KEY_PASSWORD
+            )
 
 
 @pytest.mark.skipif(

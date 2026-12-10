@@ -18,9 +18,25 @@ use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 
 use crate::IoError;
 #[cfg(feature = "tls")]
+use pyo3::exceptions::PyValueError;
+#[cfg(feature = "tls")]
+use pyo3::types::{PyBytes, PyInt};
+#[cfg(feature = "tls")]
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+#[cfg(feature = "tls")]
+use rustls::client::{verify_server_name, WebPkiServerVerifier};
+#[cfg(feature = "tls")]
+use rustls::crypto::CryptoProvider;
+#[cfg(feature = "tls")]
 use rustls::pki_types::pem::{self, PemObject};
 #[cfg(feature = "tls")]
-use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
+use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
+#[cfg(feature = "tls")]
+use rustls::server::ParsedCertificate;
+#[cfg(feature = "tls")]
+use rustls::{CertificateError, DigitallySignedStruct, SignatureScheme};
+#[cfg(feature = "tls")]
+use std::sync::Arc;
 
     ////////////////////////////////////////////////////////////////////////////////////////////
     //
@@ -103,11 +119,199 @@ use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
     #[cfg(feature = "tls")]
     fn load_pem_pkcs8_key(path: &str) -> PyResult<PrivatePkcs8KeyDer<'static>> {
         PrivatePkcs8KeyDer::from_pem_file(path).map_err(|e| match e {
-            pem::Error::NoItemsFound => {
-                PyErr::new::<IoError, _>(format!("No private key found in {}", path))
-            }
+            pem::Error::NoItemsFound => match std::fs::read_to_string(path) {
+                Ok(text) if encrypted_key_block(&text).is_some() => {
+                    PyErr::new::<PyValueError, _>(format!(
+                        "Key file {} is encrypted; pass keyfile_password",
+                        path
+                    ))
+                }
+                _ => PyErr::new::<IoError, _>(format!("No private key found in {}", path)),
+            },
             e => pem_error(e, path, "key file"),
         })
+    }
+
+    /// Decrypt the encrypted PKCS#8 (PBES2) private key in the PEM file at *path*.
+    ///
+    /// A file without an encrypted key is refused rather than read as plain:
+    /// a password that is silently ignored hides a mixed-up key file.
+    #[cfg(feature = "tls")]
+    fn load_encrypted_pkcs8_key(
+        path: &str,
+        password: &str,
+    ) -> PyResult<PrivatePkcs8KeyDer<'static>> {
+        let parse_error = |e: &dyn std::fmt::Display| {
+            PyErr::new::<IoError, _>(format!("Cannot parse key file {}: {}", path, e))
+        };
+        let text = std::fs::read_to_string(path).map_err(|e| {
+            PyErr::new::<IoError, _>(format!("Cannot open key file {}: {}", path, e))
+        })?;
+        let block = encrypted_key_block(&text).ok_or_else(|| {
+            PyErr::new::<PyValueError, _>(format!(
+                "keyfile_password is set but {} holds no encrypted private key",
+                path
+            ))
+        })?;
+        let (_, doc) = pkcs8::Document::from_pem(block).map_err(|e| parse_error(&e))?;
+        let info = pkcs8::EncryptedPrivateKeyInfoOwned::try_from(doc.as_bytes())
+            .map_err(|e| parse_error(&e))?;
+        let key = info.decrypt(password).map_err(|_| {
+            PyErr::new::<PyValueError, _>(format!(
+                "Cannot decrypt key file {}: wrong keyfile_password or unsupported encryption",
+                path
+            ))
+        })?;
+        Ok(PrivatePkcs8KeyDer::from(key.as_bytes().to_vec()))
+    }
+
+    /// The `ENCRYPTED PRIVATE KEY` PEM block in *text*, if there is one.
+    #[cfg(feature = "tls")]
+    fn encrypted_key_block(text: &str) -> Option<&str> {
+        const BEGIN: &str = "-----BEGIN ENCRYPTED PRIVATE KEY-----";
+        const END: &str = "-----END ENCRYPTED PRIVATE KEY-----";
+        let start = text.find(BEGIN)?;
+        let end = start + text[start..].find(END)? + END.len();
+        Some(&text[start..end])
+    }
+
+    /// Big-endian bytes of each serial number with no leading zero bytes,
+    /// the form `cert_serial` returns.
+    #[cfg(feature = "tls")]
+    fn serial_bytes(serials: &[Bound<'_, PyInt>]) -> PyResult<Vec<Vec<u8>>> {
+        serials
+            .iter()
+            .map(|n| {
+                if n.lt(0)? {
+                    return Err(PyErr::new::<PyValueError, _>(format!(
+                        "Certificate serial numbers are not negative; got {}",
+                        n
+                    )));
+                }
+                let bits: usize = n.call_method0("bit_length")?.extract()?;
+                let bytes = n.call_method1("to_bytes", (bits.div_ceil(8), "big"))?;
+                Ok(bytes.cast::<PyBytes>()?.as_bytes().to_vec())
+            })
+            .collect()
+    }
+
+    /// The serial number of a DER certificate, big-endian with leading zero
+    /// bytes stripped.
+    ///
+    /// `Certificate ::= SEQUENCE { tbsCertificate SEQUENCE { [0] version
+    /// OPTIONAL, serialNumber INTEGER, ... }, ... }`
+    #[cfg(feature = "tls")]
+    fn cert_serial(cert: &[u8]) -> Option<&[u8]> {
+        let (0x30, cert, _) = der_tlv(cert)? else {
+            return None;
+        };
+        let (0x30, tbs, _) = der_tlv(cert)? else {
+            return None;
+        };
+        let (mut tag, mut value, rest) = der_tlv(tbs)?;
+        if tag == 0xA0 {
+            (tag, value, _) = der_tlv(rest)?;
+        }
+        if tag != 0x02 {
+            return None;
+        }
+        let zeros = value.iter().take_while(|&&b| b == 0).count();
+        Some(&value[zeros..])
+    }
+
+    /// Split one DER tag-length-value off the front of *buf*: `(tag, value, rest)`.
+    #[cfg(feature = "tls")]
+    fn der_tlv(buf: &[u8]) -> Option<(u8, &[u8], &[u8])> {
+        let (&tag, rest) = buf.split_first()?;
+        let (&first, rest) = rest.split_first()?;
+        let (len, rest) = if first < 0x80 {
+            (usize::from(first), rest)
+        } else {
+            let n = usize::from(first & 0x7f);
+            if n == 0 || n > std::mem::size_of::<usize>() || rest.len() < n {
+                return None;
+            }
+            let (len_bytes, rest) = rest.split_at(n);
+            let len = len_bytes.iter().fold(0usize, |len, &b| (len << 8) | usize::from(b));
+            (len, rest)
+        };
+        (rest.len() >= len).then(|| (tag, &rest[..len], &rest[len..]))
+    }
+
+    /// Server-certificate check with trust-all and serial revocation layered
+    /// over the standard one.
+    ///
+    /// Trust-all skips only the issuer chain: the certificate must still name
+    /// the server and the handshake signatures are still verified. Revoked
+    /// serials are refused on every connection, trust-all or not.
+    #[cfg(feature = "tls")]
+    #[derive(Debug)]
+    struct ServerVerifier {
+        standard: Arc<WebPkiServerVerifier>,
+        trust_all: bool,
+        revoked_serials: Vec<Vec<u8>>,
+    }
+
+    #[cfg(feature = "tls")]
+    impl ServerCertVerifier for ServerVerifier {
+        fn verify_server_cert(
+            &self,
+            end_entity: &CertificateDer<'_>,
+            intermediates: &[CertificateDer<'_>],
+            server_name: &ServerName<'_>,
+            ocsp_response: &[u8],
+            now: UnixTime,
+        ) -> Result<ServerCertVerified, rustls::Error> {
+            if self.trust_all {
+                verify_server_name(&ParsedCertificate::try_from(end_entity)?, server_name)?;
+            } else {
+                self.standard.verify_server_cert(
+                    end_entity,
+                    intermediates,
+                    server_name,
+                    ocsp_response,
+                    now,
+                )?;
+            }
+            if !self.revoked_serials.is_empty() {
+                let serial = cert_serial(end_entity)
+                    .ok_or(rustls::Error::InvalidCertificate(CertificateError::BadEncoding))?;
+                if self.revoked_serials.iter().any(|s| s.as_slice() == serial) {
+                    return Err(rustls::Error::InvalidCertificate(CertificateError::Revoked));
+                }
+            }
+            Ok(ServerCertVerified::assertion())
+        }
+
+        fn verify_tls12_signature(
+            &self,
+            message: &[u8],
+            cert: &CertificateDer<'_>,
+            dss: &DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, rustls::Error> {
+            self.standard.verify_tls12_signature(message, cert, dss)
+        }
+
+        fn verify_tls13_signature(
+            &self,
+            message: &[u8],
+            cert: &CertificateDer<'_>,
+            dss: &DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, rustls::Error> {
+            self.standard.verify_tls13_signature(message, cert, dss)
+        }
+
+        fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+            self.standard.supported_verify_schemes()
+        }
+    }
+
+    /// The process-wide crypto provider, or `ring` when none is installed.
+    #[cfg(feature = "tls")]
+    fn default_provider() -> Arc<CryptoProvider> {
+        CryptoProvider::get_default()
+            .cloned()
+            .unwrap_or_else(|| Arc::new(rustls::crypto::ring::default_provider()))
     }
 
     /// Convert a PEM read failure on the file at *path* into an `IoError`.
@@ -151,10 +355,7 @@ use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
     fn resolve_cipher_suites(
         ciphers: &[String],
     ) -> PyResult<Vec<rustls::SupportedCipherSuite>> {
-        let provider = rustls::crypto::CryptoProvider::get_default()
-            .cloned()
-            .unwrap_or_else(|| std::sync::Arc::new(rustls::crypto::ring::default_provider()));
-        let available: Vec<rustls::SupportedCipherSuite> = provider.cipher_suites.clone();
+        let available: Vec<rustls::SupportedCipherSuite> = default_provider().cipher_suites.clone();
         ciphers
             .iter()
             .map(|name| {
@@ -181,6 +382,9 @@ use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
     }
 
     /// Assemble a `ClientConfig` from resolved parts.
+    ///
+    /// The standard verifier is replaced only when trust-all or revocation is
+    /// asked for, so a plain config keeps the stock rustls path.
     #[cfg(feature = "tls")]
     fn build_client_config(
         root_store: rustls::RootCertStore,
@@ -190,6 +394,8 @@ use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
             Vec<rustls::pki_types::CertificateDer<'static>>,
             rustls::pki_types::PrivateKeyDer<'static>,
         )>,
+        trust_all: bool,
+        revoked_serials: Vec<Vec<u8>>,
     ) -> PyResult<rustls::ClientConfig> {
         use rustls::ClientConfig;
 
@@ -201,14 +407,9 @@ use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
         let builder = match ciphers {
             Some(names) => {
                 let suites = resolve_cipher_suites(names)?;
-                let base = rustls::crypto::CryptoProvider::get_default()
-                    .cloned()
-                    .unwrap_or_else(|| {
-                        std::sync::Arc::new(rustls::crypto::ring::default_provider())
-                    });
-                let provider = rustls::crypto::CryptoProvider {
+                let provider = CryptoProvider {
                     cipher_suites: suites,
-                    ..(*base).clone()
+                    ..(*default_provider()).clone()
                 };
                 ClientConfig::builder_with_provider(provider.into())
                     .with_protocol_versions(&versions)
@@ -222,7 +423,27 @@ use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
             None => ClientConfig::builder_with_protocol_versions(&versions),
         };
 
-        let builder = builder.with_root_certificates(root_store);
+        let builder = if trust_all || !revoked_serials.is_empty() {
+            if trust_all {
+                log::warn!(
+                    "TLS trusts server certificates from any issuer; the connection is \
+                     encrypted but the server is not authenticated"
+                );
+            }
+            let roots = Arc::new(root_store);
+            let standard = WebPkiServerVerifier::builder_with_provider(roots, default_provider())
+                .build()
+                .map_err(|e| {
+                    PyErr::new::<IoError, _>(format!("Cannot build TLS verifier: {}", e))
+                })?;
+            builder.dangerous().with_custom_certificate_verifier(Arc::new(ServerVerifier {
+                standard,
+                trust_all,
+                revoked_serials,
+            }))
+        } else {
+            builder.with_root_certificates(root_store)
+        };
 
         match client_auth {
             Some((certs, key)) => builder.with_client_auth_cert(certs, key).map_err(|e| {
@@ -260,16 +481,41 @@ use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
         ///         Requires authentication; the client refuses it with no
         ///         credentials, where it would only mean "no TLS at all".
         ///         Default ``False``: TLS for all communication.
+        ///     trust_all_certificates: Accept a server certificate from any
+        ///         issuer, so *cafile* and the public roots are not consulted.
+        ///         The certificate must still carry the server's TLS name and
+        ///         revoked serials are still refused. The connection is
+        ///         encrypted but the server is not authenticated, so this is
+        ///         for development and testing only; a warning is logged.
+        ///         Default ``False``.
+        ///     revoked_serials: Serial numbers of server certificates to
+        ///         refuse even when they are otherwise valid, as ``int`` values.
+        ///         Checked on every TLS connection.
         ///
         /// Returns:
         ///     TlsConfig
+        ///
+        /// Raises:
+        ///     ValueError: An unknown protocol or cipher name, or a negative
+        ///         serial number.
+        ///     IoError: A CA file that cannot be read or holds no certificates.
         #[new]
-        #[pyo3(signature = (cafile=None, *, protocols=None, ciphers=None, for_login_only=false))]
+        #[pyo3(signature = (
+            cafile=None,
+            *,
+            protocols=None,
+            ciphers=None,
+            for_login_only=false,
+            trust_all_certificates=false,
+            revoked_serials=None,
+        ))]
         pub fn new(
             cafile: Option<String>,
             protocols: Option<Vec<String>>,
             ciphers: Option<Vec<String>>,
             for_login_only: bool,
+            trust_all_certificates: bool,
+            revoked_serials: Option<Vec<Bound<'_, PyInt>>>,
         ) -> PyResult<Self> {
             let root_store = build_root_store(cafile.as_deref())?;
             let config = build_client_config(
@@ -277,8 +523,10 @@ use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
                 protocols.as_deref(),
                 ciphers.as_deref(),
                 None,
+                trust_all_certificates,
+                serial_bytes(revoked_serials.as_deref().unwrap_or_default())?,
             )?;
-            Ok(TlsConfig { _as: std::sync::Arc::new(config), for_login_only })
+            Ok(TlsConfig { _as: Arc::new(config), for_login_only })
         }
 
         /// Whether TLS covers the login exchange only; see the constructor.
@@ -299,35 +547,70 @@ use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
         ///         verify against the public roots compiled into the client;
         ///         see :meth:`TlsConfig`.
         ///     certfile: Path to the client certificate file (PEM).
-        ///     keyfile: Path to the client private key file (PEM, PKCS#8).
+        ///     keyfile: Path to the client private key file (PEM, PKCS#8),
+        ///         either plain (``BEGIN PRIVATE KEY``) or encrypted
+        ///         (``BEGIN ENCRYPTED PRIVATE KEY``).
+        ///     keyfile_password: Password that decrypts an encrypted
+        ///         *keyfile*. Required for an encrypted key; refused for a
+        ///         plain one.
         ///     protocols: Allowed TLS versions; see :meth:`TlsConfig`.
         ///     ciphers: Allowed cipher suites; see :meth:`TlsConfig`.
         ///     for_login_only: TLS for the login exchange only; see
         ///         :meth:`TlsConfig`.
+        ///     trust_all_certificates: Accept a server certificate from any
+        ///         issuer; see :meth:`TlsConfig`.
+        ///     revoked_serials: Server certificate serial numbers to refuse;
+        ///         see :meth:`TlsConfig`.
         ///
         /// Returns:
         ///     TlsConfig
+        ///
+        /// Raises:
+        ///     ValueError: An encrypted key without *keyfile_password*, a
+        ///         password for a plain key, a wrong password, an unknown
+        ///         protocol or cipher name, or a negative serial number.
+        ///     IoError: A certificate or key file that cannot be read.
         #[staticmethod]
-        #[pyo3(signature = (cafile, certfile, keyfile, *, protocols=None, ciphers=None, for_login_only=false))]
+        #[pyo3(signature = (
+            cafile,
+            certfile,
+            keyfile,
+            *,
+            keyfile_password=None,
+            protocols=None,
+            ciphers=None,
+            for_login_only=false,
+            trust_all_certificates=false,
+            revoked_serials=None,
+        ))]
+        #[allow(clippy::too_many_arguments)]
         pub fn with_client_auth(
             cafile: Option<String>,
             certfile: String,
             keyfile: String,
+            keyfile_password: Option<String>,
             protocols: Option<Vec<String>>,
             ciphers: Option<Vec<String>>,
             for_login_only: bool,
+            trust_all_certificates: bool,
+            revoked_serials: Option<Vec<Bound<'_, PyInt>>>,
         ) -> PyResult<Self> {
             let root_store = build_root_store(cafile.as_deref())?;
             let client_certs = load_pem_certs(&certfile, "client cert file")?;
-            let client_key = load_pem_pkcs8_key(&keyfile)?;
+            let client_key = match keyfile_password.as_deref() {
+                Some(password) => load_encrypted_pkcs8_key(&keyfile, password)?,
+                None => load_pem_pkcs8_key(&keyfile)?,
+            };
 
             let config = build_client_config(
                 root_store,
                 protocols.as_deref(),
                 ciphers.as_deref(),
                 Some((client_certs, client_key.into())),
+                trust_all_certificates,
+                serial_bytes(revoked_serials.as_deref().unwrap_or_default())?,
             )?;
-            Ok(TlsConfig { _as: std::sync::Arc::new(config), for_login_only })
+            Ok(TlsConfig { _as: Arc::new(config), for_login_only })
         }
     }
 
@@ -335,9 +618,48 @@ use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
     // live interpreter, which this test binary does not start.
     #[cfg(all(test, feature = "tls"))]
     mod tests {
-        use super::{build_root_store, load_pem_pkcs8_key};
+        use super::{
+            build_root_store, cert_serial, default_provider, load_encrypted_pkcs8_key,
+            load_pem_pkcs8_key, ServerVerifier,
+        };
+        use rustls::client::danger::{ServerCertVerified, ServerCertVerifier};
+        use rustls::client::WebPkiServerVerifier;
+        use rustls::pki_types::pem::PemObject;
+        use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+        use rustls::CertificateError;
+        use std::sync::Arc;
 
         const TEST_CA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/test-ca.pem");
+        /// Self-signed for `leaf.test` (not by TEST_CA), serial 0x8BADF00D.
+        const TEST_LEAF: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/test-leaf.pem");
+        const TEST_KEY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/test-key.pem");
+        const TEST_KEY_ENCRYPTED: &str =
+            concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/test-key-encrypted.pem");
+        const TEST_KEY_PASSWORD: &str = "testdata-pass";
+        const LEAF_SERIAL: [u8; 4] = [0x8B, 0xAD, 0xF0, 0x0D];
+
+        fn leaf() -> CertificateDer<'static> {
+            CertificateDer::from_pem_file(TEST_LEAF).expect("test leaf must load")
+        }
+
+        fn verifier(trust_all: bool, revoked_serials: Vec<Vec<u8>>) -> ServerVerifier {
+            let Ok(roots) = build_root_store(Some(TEST_CA)) else {
+                panic!("test CA must load");
+            };
+            let roots = Arc::new(roots);
+            let standard = WebPkiServerVerifier::builder_with_provider(roots, default_provider())
+                .build()
+                .expect("verifier must build");
+            ServerVerifier { standard, trust_all, revoked_serials }
+        }
+
+        fn check(
+            v: &ServerVerifier,
+            name: &'static str,
+        ) -> Result<ServerCertVerified, rustls::Error> {
+            let name = ServerName::try_from(name).expect("valid DNS name");
+            v.verify_server_cert(&leaf(), &[], &name, &[], UnixTime::now())
+        }
 
         #[test]
         fn cafile_is_the_only_trust_anchor() {
@@ -368,5 +690,71 @@ use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
         #[test]
         fn key_file_without_a_key_is_rejected() {
             assert!(load_pem_pkcs8_key(TEST_CA).is_err());
+        }
+
+        #[test]
+        fn serial_drops_the_der_sign_byte() {
+            assert_eq!(cert_serial(leaf().as_ref()), Some(&LEAF_SERIAL[..]));
+        }
+
+        #[test]
+        fn truncated_certificate_has_no_serial() {
+            assert_eq!(cert_serial(&leaf().as_ref()[..20]), None);
+        }
+
+        #[test]
+        fn standard_check_refuses_an_unknown_issuer() {
+            assert!(check(&verifier(false, vec![]), "leaf.test").is_err());
+        }
+
+        #[test]
+        fn trust_all_accepts_any_issuer() {
+            assert!(check(&verifier(true, vec![]), "leaf.test").is_ok());
+        }
+
+        #[test]
+        fn trust_all_still_checks_the_name() {
+            assert!(check(&verifier(true, vec![]), "other.test").is_err());
+        }
+
+        #[test]
+        fn revoked_serial_is_refused_even_under_trust_all() {
+            let result = check(&verifier(true, vec![LEAF_SERIAL.to_vec()]), "leaf.test");
+            assert!(matches!(
+                result,
+                Err(rustls::Error::InvalidCertificate(CertificateError::Revoked))
+            ));
+        }
+
+        #[test]
+        fn unlisted_serial_is_accepted() {
+            assert!(check(&verifier(true, vec![vec![0x01]]), "leaf.test").is_ok());
+        }
+
+        #[test]
+        fn encrypted_key_decrypts_to_the_plain_key() {
+            let decrypted = load_encrypted_pkcs8_key(TEST_KEY_ENCRYPTED, TEST_KEY_PASSWORD);
+            let Ok(decrypted) = decrypted else {
+                panic!("encrypted test key must decrypt");
+            };
+            let Ok(plain) = load_pem_pkcs8_key(TEST_KEY) else {
+                panic!("plain test key must load");
+            };
+            assert_eq!(decrypted.secret_pkcs8_der(), plain.secret_pkcs8_der());
+        }
+
+        #[test]
+        fn wrong_key_password_is_rejected() {
+            assert!(load_encrypted_pkcs8_key(TEST_KEY_ENCRYPTED, "wrong").is_err());
+        }
+
+        #[test]
+        fn password_for_a_plain_key_is_rejected() {
+            assert!(load_encrypted_pkcs8_key(TEST_KEY, TEST_KEY_PASSWORD).is_err());
+        }
+
+        #[test]
+        fn encrypted_key_without_a_password_is_rejected() {
+            assert!(load_pem_pkcs8_key(TEST_KEY_ENCRYPTED).is_err());
         }
     }
