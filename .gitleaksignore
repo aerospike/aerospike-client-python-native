@@ -1,0 +1,3 @@
+testdata/test-key.pem:private-key:1
+testdata/test-key-encrypted.pem:private-key:1
+testdata/test-key-encrypted-sha1.pem:private-key:1
