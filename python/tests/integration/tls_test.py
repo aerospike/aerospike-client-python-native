@@ -28,12 +28,19 @@ TESTDATA = Path(__file__).resolve().parents[3] / "testdata"
 TEST_LEAF = str(TESTDATA / "test-leaf.pem")
 TEST_KEY = str(TESTDATA / "test-key.pem")
 TEST_KEY_ENCRYPTED = str(TESTDATA / "test-key-encrypted.pem")
+TEST_KEY_ENCRYPTED_SHA1 = str(TESTDATA / "test-key-encrypted-sha1.pem")
 TEST_KEY_PASSWORD = "testdata-pass"
 
 
 def _tls_host_env():
     """TLS host from AEROSPIKE_TLS_HOST or AEROSPIKE_HOST_TLS (aerospike.env)."""
     return os.environ.get("AEROSPIKE_TLS_HOST") or os.environ.get("AEROSPIKE_HOST_TLS")
+
+
+def _host_and_port(tls_host):
+    """Host and port of a ``host:port`` TLS host, parsed as the tests below do."""
+    parts = (tls_host or "localhost:4333").split(":")
+    return parts[0], parts[1] if len(parts) > 1 else "4333"
 
 
 def _tls_login_host_env():
@@ -144,7 +151,7 @@ class TestTlsConnection:
 
     def _server_serial(self, tls_host, tls_ca_file, tls_name):
         """The serial of the certificate the TLS node presents."""
-        host, _, port = tls_host.rpartition(":")
+        host, port = _host_and_port(tls_host)
         context = ssl.create_default_context(cafile=tls_ca_file)
         context.check_hostname = False
         # Test CAs often leave Basic Constraints non-critical, which strict
@@ -158,7 +165,7 @@ class TestTlsConnection:
         """The node's private CA is not supplied, so only trust-all lets this through."""
         if not tls_name:
             pytest.skip("AEROSPIKE_TLS_NAME not set - the name is still checked")
-        host, _, port = tls_host.rpartition(":")
+        host, port = _host_and_port(tls_host)
         policy = self._policy(TlsConfig(trust_all_certificates=True))
         client = await new_client(policy, f"{host}:{tls_name}:{port}")
         assert client.is_connected()
@@ -168,7 +175,7 @@ class TestTlsConnection:
         if not tls_name:
             pytest.skip("AEROSPIKE_TLS_NAME not set")
         serial = self._server_serial(tls_host, tls_ca_file, tls_name)
-        host, _, port = tls_host.rpartition(":")
+        host, port = _host_and_port(tls_host)
         policy = self._policy(TlsConfig(tls_ca_file, revoked_serials=[serial + 1]))
         client = await new_client(policy, f"{host}:{tls_name}:{port}")
         assert client.is_connected()
@@ -178,7 +185,7 @@ class TestTlsConnection:
         if not tls_name:
             pytest.skip("AEROSPIKE_TLS_NAME not set")
         serial = self._server_serial(tls_host, tls_ca_file, tls_name)
-        host, _, port = tls_host.rpartition(":")
+        host, port = _host_and_port(tls_host)
         policy = self._policy(TlsConfig(tls_ca_file, revoked_serials=[serial]))
         with pytest.raises(AerospikeConnectionError):
             await new_client(policy, f"{host}:{tls_name}:{port}")
@@ -369,9 +376,16 @@ class TestTlsConfigOptions:
             TlsConfig.with_client_auth(None, TEST_LEAF, TEST_KEY_ENCRYPTED)
 
     def test_wrong_key_password_raises(self):
-        with pytest.raises(ValueError, match="Cannot decrypt"):
+        with pytest.raises(ValueError, match="wrong keyfile_password"):
             TlsConfig.with_client_auth(
                 None, TEST_LEAF, TEST_KEY_ENCRYPTED, keyfile_password="wrong"
+            )
+
+    def test_sha1_kdf_key_is_reported_as_unsupported(self):
+        """Not as a wrong password: the password here is right."""
+        with pytest.raises(ValueError, match="PBKDF2-HMAC-SHA1, which is not supported"):
+            TlsConfig.with_client_auth(
+                None, TEST_LEAF, TEST_KEY_ENCRYPTED_SHA1, keyfile_password=TEST_KEY_PASSWORD
             )
 
     def test_password_for_a_plain_key_raises(self):

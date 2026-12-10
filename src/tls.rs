@@ -132,17 +132,28 @@ use std::sync::Arc;
         })
     }
 
+    /// The encrypted-key schemes `load_encrypted_pkcs8_key` can decrypt.
+    #[cfg(feature = "tls")]
+    const SUPPORTED_KEY_ENCRYPTION: &str =
+        "PBES2 with AES, keyed by PBKDF2-HMAC-SHA-2 or scrypt";
+
     /// Decrypt the encrypted PKCS#8 (PBES2) private key in the PEM file at *path*.
     ///
     /// A file without an encrypted key is refused rather than read as plain:
-    /// a password that is silently ignored hides a mixed-up key file.
+    /// a password that is silently ignored hides a mixed-up key file. Any
+    /// scheme other than [`SUPPORTED_KEY_ENCRYPTION`] fails to parse, except
+    /// PBKDF2-HMAC-SHA1, which is caught before decrypting so that a failure
+    /// to decrypt means a wrong password.
     #[cfg(feature = "tls")]
     fn load_encrypted_pkcs8_key(
         path: &str,
         password: &str,
     ) -> PyResult<PrivatePkcs8KeyDer<'static>> {
         let parse_error = |e: &dyn std::fmt::Display| {
-            PyErr::new::<IoError, _>(format!("Cannot parse key file {}: {}", path, e))
+            PyErr::new::<IoError, _>(format!(
+                "Cannot parse key file {}: {}; supported encryption: {}",
+                path, e, SUPPORTED_KEY_ENCRYPTION
+            ))
         };
         let text = std::fs::read_to_string(path).map_err(|e| {
             PyErr::new::<IoError, _>(format!("Cannot open key file {}: {}", path, e))
@@ -156,9 +167,22 @@ use std::sync::Arc;
         let (_, doc) = pkcs8::Document::from_pem(block).map_err(|e| parse_error(&e))?;
         let info = pkcs8::EncryptedPrivateKeyInfoOwned::try_from(doc.as_bytes())
             .map_err(|e| parse_error(&e))?;
+        let sha1_kdf = info
+            .encryption_algorithm
+            .pbes2()
+            .and_then(|params| params.kdf.pbkdf2())
+            .is_some_and(|kdf| kdf.prf == pkcs8::pkcs5::pbes2::Pbkdf2Prf::HmacWithSha1);
+        if sha1_kdf {
+            return Err(PyErr::new::<PyValueError, _>(format!(
+                "Key file {} is encrypted with PBKDF2-HMAC-SHA1, which is not supported \
+                 (supported: {}); re-encrypt it with \
+                 `openssl pkcs8 -topk8 -v2 aes-256-cbc -in <key> -out <new key>`",
+                path, SUPPORTED_KEY_ENCRYPTION
+            )));
+        }
         let key = info.decrypt(password).map_err(|_| {
             PyErr::new::<PyValueError, _>(format!(
-                "Cannot decrypt key file {}: wrong keyfile_password or unsupported encryption",
+                "Cannot decrypt key file {}: wrong keyfile_password",
                 path
             ))
         })?;
@@ -241,9 +265,10 @@ use std::sync::Arc;
     /// Server-certificate check with trust-all and serial revocation layered
     /// over the standard one.
     ///
-    /// Trust-all skips only the issuer chain: the certificate must still name
-    /// the server and the handshake signatures are still verified. Revoked
-    /// serials are refused on every connection, trust-all or not.
+    /// Trust-all skips the issuer chain and, with it, the validity dates: the
+    /// certificate must still name the server and the handshake signatures are
+    /// still verified. Revoked serials are refused on every connection,
+    /// trust-all or not.
     #[cfg(feature = "tls")]
     #[derive(Debug)]
     struct ServerVerifier {
@@ -482,9 +507,10 @@ use std::sync::Arc;
         ///         credentials, where it would only mean "no TLS at all".
         ///         Default ``False``: TLS for all communication.
         ///     trust_all_certificates: Accept a server certificate from any
-        ///         issuer, so *cafile* and the public roots are not consulted.
-        ///         The certificate must still carry the server's TLS name and
-        ///         revoked serials are still refused. The connection is
+        ///         issuer and outside its validity dates, so *cafile* and the
+        ///         public roots are not consulted and an expired certificate
+        ///         is accepted. The certificate must still carry the server's
+        ///         TLS name and revoked serials are still refused. The connection is
         ///         encrypted but the server is not authenticated, so this is
         ///         for development and testing only; a warning is logged.
         ///         Default ``False``.
@@ -552,13 +578,15 @@ use std::sync::Arc;
         ///         (``BEGIN ENCRYPTED PRIVATE KEY``).
         ///     keyfile_password: Password that decrypts an encrypted
         ///         *keyfile*. Required for an encrypted key; refused for a
-        ///         plain one.
+        ///         plain one. The key must use PBES2 with AES, keyed by
+        ///         PBKDF2-HMAC-SHA-2 or scrypt, as OpenSSL 1.1 and later
+        ///         write by default.
         ///     protocols: Allowed TLS versions; see :meth:`TlsConfig`.
         ///     ciphers: Allowed cipher suites; see :meth:`TlsConfig`.
         ///     for_login_only: TLS for the login exchange only; see
         ///         :meth:`TlsConfig`.
         ///     trust_all_certificates: Accept a server certificate from any
-        ///         issuer; see :meth:`TlsConfig`.
+        ///         issuer and outside its validity dates; see :meth:`TlsConfig`.
         ///     revoked_serials: Server certificate serial numbers to refuse;
         ///         see :meth:`TlsConfig`.
         ///
@@ -567,9 +595,12 @@ use std::sync::Arc;
         ///
         /// Raises:
         ///     ValueError: An encrypted key without *keyfile_password*, a
-        ///         password for a plain key, a wrong password, an unknown
-        ///         protocol or cipher name, or a negative serial number.
-        ///     IoError: A certificate or key file that cannot be read.
+        ///         password for a plain key, a wrong password, a key encrypted
+        ///         with PBKDF2-HMAC-SHA1, an unknown protocol or cipher name,
+        ///         or a negative serial number.
+        ///     IoError: A certificate or key file that cannot be read,
+        ///         including a key encrypted with a scheme other than PBES2
+        ///         with AES.
         #[staticmethod]
         #[pyo3(signature = (
             cafile,
@@ -635,6 +666,9 @@ use std::sync::Arc;
         const TEST_KEY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/test-key.pem");
         const TEST_KEY_ENCRYPTED: &str =
             concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/test-key-encrypted.pem");
+        /// TEST_KEY under PBES2 / PBKDF2-HMAC-SHA1 / AES-256-CBC, same password.
+        const TEST_KEY_ENCRYPTED_SHA1: &str =
+            concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/test-key-encrypted-sha1.pem");
         const TEST_KEY_PASSWORD: &str = "testdata-pass";
         const LEAF_SERIAL: [u8; 4] = [0x8B, 0xAD, 0xF0, 0x0D];
 
@@ -746,6 +780,11 @@ use std::sync::Arc;
         #[test]
         fn wrong_key_password_is_rejected() {
             assert!(load_encrypted_pkcs8_key(TEST_KEY_ENCRYPTED, "wrong").is_err());
+        }
+
+        #[test]
+        fn sha1_kdf_key_is_rejected_with_the_right_password() {
+            assert!(load_encrypted_pkcs8_key(TEST_KEY_ENCRYPTED_SHA1, TEST_KEY_PASSWORD).is_err());
         }
 
         #[test]

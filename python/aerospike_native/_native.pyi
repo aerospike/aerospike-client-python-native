@@ -7471,9 +7471,10 @@ class TlsConfig:
                 credentials, where it would only mean "no TLS at all".
                 Default ``False``: TLS for all communication.
             trust_all_certificates: Accept a server certificate from any
-                issuer, so *cafile* and the public roots are not consulted.
-                The certificate must still carry the server's TLS name and
-                revoked serials are still refused. The connection is
+                issuer and outside its validity dates, so *cafile* and the
+                public roots are not consulted and an expired certificate
+                is accepted. The certificate must still carry the server's
+                TLS name and revoked serials are still refused. The connection is
                 encrypted but the server is not authenticated, so this is
                 for development and testing only; a warning is logged.
                 Default ``False``.
@@ -7504,13 +7505,15 @@ class TlsConfig:
                 (``BEGIN ENCRYPTED PRIVATE KEY``).
             keyfile_password: Password that decrypts an encrypted
                 *keyfile*. Required for an encrypted key; refused for a
-                plain one.
+                plain one. The key must use PBES2 with AES, keyed by
+                PBKDF2-HMAC-SHA-2 or scrypt, as OpenSSL 1.1 and later
+                write by default.
             protocols: Allowed TLS versions; see :meth:`TlsConfig`.
             ciphers: Allowed cipher suites; see :meth:`TlsConfig`.
             for_login_only: TLS for the login exchange only; see
                 :meth:`TlsConfig`.
             trust_all_certificates: Accept a server certificate from any
-                issuer; see :meth:`TlsConfig`.
+                issuer and outside its validity dates; see :meth:`TlsConfig`.
             revoked_serials: Server certificate serial numbers to refuse;
                 see :meth:`TlsConfig`.
 
@@ -7519,9 +7522,12 @@ class TlsConfig:
 
         Raises:
             ValueError: An encrypted key without *keyfile_password*, a
-                password for a plain key, a wrong password, an unknown
-                protocol or cipher name, or a negative serial number.
-            IoError: A certificate or key file that cannot be read.
+                password for a plain key, a wrong password, a key encrypted
+                with PBKDF2-HMAC-SHA1, an unknown protocol or cipher name,
+                or a negative serial number.
+            IoError: A certificate or key file that cannot be read,
+                including a key encrypted with a scheme other than PBES2
+                with AES.
         """
 
 @typing.final

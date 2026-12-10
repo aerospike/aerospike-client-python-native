@@ -149,7 +149,9 @@ client = await new_client(policy, "tls-host:4333")
 ```
 
 The key must be PKCS#8 PEM. An encrypted key (`BEGIN ENCRYPTED PRIVATE KEY`)
-takes its password as `keyfile_password`:
+takes its password as `keyfile_password`. It must use PBES2 with AES, keyed by
+PBKDF2-HMAC-SHA-2 or scrypt, which OpenSSL 1.1 and later write by default;
+re-encrypt an older key with `openssl pkcs8 -topk8 -v2 aes-256-cbc`.
 
 ```python
 policy.tls_config = TlsConfig.with_client_auth(
@@ -186,9 +188,9 @@ client = await new_client(policy, "192.168.1.100:server.example.com:4333")
 
 `revoked_serials` refuses server certificates by serial number even when they
 are otherwise valid. `trust_all_certificates` accepts a server certificate from
-any issuer for development and testing: the certificate must still carry the
-TLS name and revoked serials are still refused, but the server is not
-authenticated, so never use it in production.
+any issuer, expired or not, for development and testing: the certificate must
+still carry the TLS name and revoked serials are still refused, but the server
+is not authenticated, so never use it in production.
 
 ```python
 policy.tls_config = TlsConfig("ca.pem", revoked_serials=[0x5A3C9F01, 0x5A3C9F02])
