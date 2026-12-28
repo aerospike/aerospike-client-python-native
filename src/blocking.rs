@@ -93,6 +93,15 @@ pub(crate) fn block_on<F: Future>(rt: &Runtime, fut: F) -> PyResult<F::Output> {
         .map_err(panic_to_pyerr)
 }
 
+/// Drive ``fut`` to completion on the shared runtime, recording the
+/// activity so the idle sweep does not run while blocking work is in
+/// progress. Every blocking call on the shared runtime goes through this;
+/// callers with their own runtime use [`block_on`].
+pub(crate) fn block_on_global<F: Future>(fut: F) -> PyResult<F::Output> {
+    crate::idle_sweep::touch_global();
+    block_on(pyo3_async_runtimes::tokio::get_runtime(), fut)
+}
+
 /// Run a ``Send`` future to completion on the global Tokio runtime while
 /// the GIL is released.
 ///
@@ -106,8 +115,7 @@ where
     T: Send,
 {
     check_not_in_async_context(py)?;
-    let rt = pyo3_async_runtimes::tokio::get_runtime();
-    py.detach(move || block_on(rt, fut))?
+    py.detach(move || block_on_global(fut))?
 }
 
 /// Synchronously create and connect a Client.

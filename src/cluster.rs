@@ -271,6 +271,7 @@ use crate::policies::AdminPolicy;
             let admin_policy =
                 policy.map(|p| p._as).unwrap_or_default();
 
+            crate::idle_sweep::touch_global();
             pyo3_asyncio::future_into_py(py, async move {
                 let response = node
                     .info(&admin_policy, &[&command])

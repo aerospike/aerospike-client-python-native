@@ -1316,10 +1316,8 @@ use crate::stream_step::{
 
             let recordset = self._as.clone();
             let stream_mutex = self._stream.clone();
-            let rt = pyo3_async_runtimes::tokio::get_runtime();
-
             let result = py.detach(|| {
-                crate::blocking::block_on(rt, async move {
+                crate::blocking::block_on_global(async move {
                     let mut stream_opt = stream_mutex.lock().await;
                     if stream_opt.is_none() {
                         *stream_opt = Some(open_stream(&recordset));
