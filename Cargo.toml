@@ -41,7 +41,13 @@ webpki-roots = { version = "1.0", optional = true }
 pkcs8 = { version = "0.11", default-features = false, features = ["encryption", "pem", "std"], optional = true }
 # v3 (through 3.3.2) segfaults once the thread that first imported the module
 # exits, and on macOS shares a fixed TLS slot with any other bundled v3.
-mimalloc = { version = "0.1", features = ["v2"] }
+# no_thp: the allocator otherwise asks for transparent huge pages on memory it
+# commits ahead of use, which hosts with THP set to madvise grant; a lightly
+# loaded process then holds about 2 MB per thread it never touches.
+mimalloc = { version = "0.1", features = ["v2", "no_thp"] }
+# For `mi_collect`, which the allocator crate does not re-export. The same
+# crate the allocator links, so its features apply here too.
+libmimalloc-sys = { version = "0.1", features = ["extended"] }
 rand = { version = "0.8", features = ["small_rng"] }
 # Converts FLOAT16 vector elements to and from Python floats.
 half = "2"

@@ -427,6 +427,40 @@ Records are delivered once every node has answered. Top-K runs only through
 `query` (not background queries), and is incompatible with `max_records`,
 `include_bin_data=False`, and a resumed partition filter.
 
+## Memory when idle
+
+The client's allocator keeps a thread's free memory until that thread
+allocates again. After a burst of traffic the runtime's worker threads stop
+allocating, so without help they would hold what the burst left for as long
+as the client stays idle.
+
+The client therefore returns that memory itself. Once no operation has
+started for 2 seconds, every runtime worker releases its free memory, and
+does so once more 28 seconds later. Nothing happens again until operations
+resume, and releases that follow new activity are at least 30 seconds apart.
+
+Set `AEROSPIKE_PNC_IDLE_SWEEP_MS` before the first operation to change the
+idle time, in milliseconds. `0` turns the behavior off.
+
+```bash
+export AEROSPIKE_PNC_IDLE_SWEEP_MS=5000   # release after 5 s idle
+export AEROSPIKE_PNC_IDLE_SWEEP_MS=0      # never release
+```
+
+Limits:
+
+- Steady traffic with no gap as long as the idle time is never treated as
+  idle, so nothing is released while it lasts.
+- A single call that blocks for longer than the idle time (a slow query's
+  next row, a long UDF) reads as idle. A release at that moment can delay
+  that call's response by about 40 ms, at most once every 30 seconds.
+- Only runtime workers are covered. Threads that call the blocking API keep
+  their own free memory until they allocate again or exit.
+
+The allocator is also built without transparent huge pages. On hosts where
+huge pages are opt-in (`madvise`) it would otherwise hold about 2 MB per
+thread that a lightly loaded process never uses.
+
 ## Versioning
 
 The PNC follows [SemVer](https://semver.org/). Pre-releases use the

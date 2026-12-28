@@ -32,7 +32,11 @@
 //! `os.cpu_count()`. Single-Client users keep the default (`None`) and get
 //! the global-runtime behavior.
 
+use std::sync::Arc;
+
 use tokio::runtime::{Builder, Handle, Runtime};
+
+use crate::idle_sweep::Idle;
 
 /// A self-contained Tokio runtime owned by one `Client`.
 ///
@@ -46,6 +50,7 @@ pub(crate) struct ClientRuntime {
     // Order matters: `handle` is just a borrow; `_rt` must outlive any
     // spawned tasks. Dropping the runtime stops the worker threads.
     handle: Handle,
+    idle: Arc<Idle>,
     // `Option` so the manual `Drop` impl can `take()` the runtime out and
     // dispatch shutdown via `shutdown_background()` — see the Drop comment.
     _rt: Option<Runtime>,
@@ -62,11 +67,17 @@ impl ClientRuntime {
             .thread_name("pnc-client-rt")
             .build()?;
         let handle = rt.handle().clone();
-        Ok(ClientRuntime { handle, _rt: Some(rt) })
+        let idle = Arc::new(Idle::new());
+        crate::idle_sweep::start(Arc::clone(&idle), &handle);
+        Ok(ClientRuntime { handle, idle, _rt: Some(rt) })
     }
 
     pub(crate) fn handle(&self) -> &Handle {
         &self.handle
+    }
+
+    pub(crate) fn idle(&self) -> &Idle {
+        &self.idle
     }
 }
 

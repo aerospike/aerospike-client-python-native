@@ -432,9 +432,11 @@ impl CompletionBridge {
     {
         match self.inner.client_rt.clone() {
             Some(rt) => {
+                rt.idle().touch();
                 rt.handle().spawn(fut);
             }
             None => {
+                crate::idle_sweep::touch_global();
                 pyo3_asyncio::get_runtime().spawn(fut);
             }
         }
@@ -614,9 +616,11 @@ where
     // the global multi-thread runtime (default behavior).
     match client_rt {
         Some(rt) => {
+            rt.idle().touch();
             rt.handle().spawn(spawn_fut);
         }
         None => {
+            crate::idle_sweep::touch_global();
             pyo3_asyncio::get_runtime().spawn(spawn_fut);
         }
     }

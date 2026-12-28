@@ -148,6 +148,7 @@ __all__ = [
     "_LocalClient",
     "_conformance_tls_name_matches",
     "_conformance_translate",
+    "_idle_sweep_counts",
     "_ready_step",
     "geojson",
     "has_any_write_op",
@@ -9101,6 +9102,14 @@ def _conformance_translate(policy: ClientPolicy, node_name: builtins.str, host: 
     client built from `policy` uses.
 
     Raises the client's translation-miss error on a strict miss.
+    """
+
+def _idle_sweep_counts() -> tuple[builtins.int, builtins.int, builtins.int]:
+    r"""
+    Internal: idle-sweep counters since import, as ``(sweeps,
+    per_client_runtime_sweeps, short_sweeps)``. A short sweep reached fewer
+    than all of its runtime's workers. Not part of the public API; the test
+    suite reads it.
     """
 
 def _ready_step(value: typing.Any) -> typing.Awaitable[typing.Any]:

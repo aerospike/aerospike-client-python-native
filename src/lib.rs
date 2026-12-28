@@ -50,6 +50,7 @@ mod completion;
 mod waker;
 mod enums;
 mod errors;
+mod idle_sweep;
 mod runtime;
 mod client_runtime;
 mod tasks;
@@ -1015,9 +1016,8 @@ use crate::operations::{
                 ));
             }
             let inner = self.inner.clone();
-            let rt = pyo3_async_runtimes::tokio::get_runtime();
             let next = py.detach(|| {
-                blocking::block_on(rt, async move {
+                blocking::block_on_global(async move {
                     use futures::StreamExt;
                     let mut guard = inner.lock().await;
                     match guard.as_mut() {
@@ -2792,6 +2792,7 @@ use crate::operations::{
             let (driver, stream) = batch_foreach_bridge(client, batch_policy, batch_ops);
             // The global runtime is the one `__next__` drives, so the driver
             // makes progress exactly while the consumer is pulling.
+            crate::idle_sweep::touch_global();
             pyo3_async_runtimes::tokio::get_runtime().spawn(driver);
 
             Ok(BatchRecordStream {
@@ -5354,6 +5355,7 @@ fn _native(py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(geojson, m)?)?;
     m.add_function(wrap_pyfunction!(refresh_log_levels, m)?)?;
     m.add_function(wrap_pyfunction!(crate::stream_step::_ready_step, m)?)?;
+    m.add_function(wrap_pyfunction!(crate::idle_sweep::_idle_sweep_counts, m)?)?;
     m.add_class::<AuthMode>()?;
     m.add_class::<ClientPolicy>()?;
     m.add_class::<WritePolicy>()?;
